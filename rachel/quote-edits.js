@@ -42,7 +42,10 @@ function itemName(s) {
 
 function parseEdits(text) {
   const out = { removes: [], setQty: [], attrs: [], adds: false, wantsQuote: false, count: 0 };
-  const t = String(text || '').replace(/\r/g, '');
+  // Slack / markdown emphasis is not part of a name: "• _Remove Josh Cellars Chardonnay from proposal_", "**Keep ...**"
+  // (F-0270, Nov 25: italic bullets were read by nothing). A line-leading "* " bullet is kept as a bullet.
+  const t = String(text || '').replace(/\r/g, '').split('\n')
+    .map(l => l.replace(/^(\s*)\*\s+/, '$1• ').replace(/[*_]+/g, '')).join('\n');
   let ctx = null, inList = 0;   // ctx: 'remove' | 'add' | null — the list a bullet belongs to
   for (const raw of t.split('\n')) {
     const line = raw.trim();
@@ -75,7 +78,7 @@ function parseEdits(text) {
     if (!out.attrs.some(a => a.category === cat && a.packaging === pack)) out.attrs.push({ category: cat, packaging: pack });
   }
   // Inline single edits: "remove the Catena Malbec from the order", "I only need 1 case of Founders All Day IPA".
-  const inRm = /\b(?:please\s+)?(?:remove|take out|drop|delete)\s+(?:the\s+)?([^.,;:!?\n]{3,60}?)\s+from\s+(?:the|my|our|this)\s+(?:order|quote|list|basket|proposal|cart)\b/gi;
+  const inRm = /\b(?:please\s+)?(?:remove|take out|drop|delete)\s+(?:the\s+)?([^.,;:!?\n]{3,60}?)\s+from\s+(?:(?:the|my|our|this)\s+)?(?:order|quote|list|basket|proposal|cart)\b/gi;
   while ((m = inRm.exec(flat))) { if (!/\b(?:all|any|following|items?|these|those|below)\b/i.test(m[1]) && !out.removes.includes(m[1].trim())) out.removes.push(m[1].trim()); }
   // "Please remove the Oyster Bay." with no "from the order" (Oct 1, QA email-which-proposal: went to the LLM, which
   // regenerated the PDF as client "Bevvi Quote"). Not a change to the proposal itself (date, client, PDF, link).
@@ -184,7 +187,23 @@ function applyEdits(items, edits) {
     if (before !== q.qty) { it.qty = q.qty; it.quantity = q.qty; }
     changes.push({ kind: 'qty', name: clean(it.name), from: before, to: q.qty });
   }
+  // "reduce/remove Michelob Ultra and Stella" — one name holding two basket lines (F-0270, Nov 25 Slack: only the Michelob
+  // was read). Split on and / & / + / "/" only when the whole name is not one line exactly ("Bread & Butter" stays) and
+  // every part finds its own line.
+  const removes = [];
   for (const r of edits.removes || []) {
+    const parts = String(r).split(/\s+(?:and|&|\+)\s+|\s*\/\s*|,\s*/i).map(s => s.trim()).filter(Boolean);
+    const whole = Math.max(0, ...src.map(it => score(r, it)));
+    if (parts.length > 1 && whole < 1) {
+      const idx = parts.map(p => { const f = find(src, removed, p); return f && f.index != null ? f.index : -1; });
+      if (idx.every(i => i >= 0) && new Set(idx).size === idx.length) {
+        console.log('[quote-edits] remove "' + r + '" names ' + parts.length + ' basket lines — split: ' + JSON.stringify(parts));
+        removes.push(...parts); continue;
+      }
+    }
+    removes.push(r);
+  }
+  for (const r of removes) {
     const f = find(src, removed, r);
     if (!f) { notFound.push(r); continue; }
     if (f.ambiguous) { ambiguous.push({ name: r, options: f.ambiguous }); continue; }

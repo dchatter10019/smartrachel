@@ -1,0 +1,22 @@
+name: fix-f-0270-remove-two-lines-italic
+# F-0270 (Nov 18-25, DC on Slack): the code's own remove reader disagreed with the edit reader on two wordings —
+# "reduce/remove Michelob Ultra and Stella" (one name holding two basket lines: only the first was removed) and Slack
+# italic bullets "• _Remove Josh Cellars Chardonnay from proposal_" (read by nothing: the underscores and the missing
+# "the" before "proposal"). Each logged "code and model DISAGREE on basket_edits" -> a self-correction finding.
+fresh: true
+tags: [proposal]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "425 W 53rd St, New York, NY 10019"
+  - send: "2 x Stella Artois 18 x 11.2 OZ Bottles\n2 x Brooklyn Lager 12 x 12 OZ Bottles\n2 x Heineken Original Lager 12 x 12 OZ Cans\n3 x Josh Cellars Chardonnay 750ml"
+    expect:
+      matches: "(?i)Stella"
+  - send: "**Keep the Heineken** as-is and reduce/remove Brooklyn Lager and Stella"
+    expect:
+      not_matches: "(?i)\\b\\d+x (?:Stella|Brooklyn Lager)"
+      log_not_contains: ["DISAGREE on basket_edits"]
+  - send: "• _Remove Josh Cellars Chardonnay from proposal_"
+    expect:
+      not_matches: "(?i)\\b\\d+x Josh Cellars"
+      log_not_contains: ["DISAGREE on basket_edits"]

@@ -59,5 +59,17 @@ const two = [{ name: 'Josh Cellars Cabernet Sauvignon', qty: 1, price: 15 }, { n
 eq('ambiguous name: asked, not guessed', QE.applyEdits(two, { removes: ['Josh Cellars'] }).ambiguous.length, 1);
 eq('unknown name: reported', QE.applyEdits(two, { removes: ['Grey Goose'] }).notFound, ['Grey Goose']);
 
+console.log('F-0270: two lines in one removal, Slack italic bullets');
+const beers = [{ name: 'Michelob Ultra 24 x 12 OZ Cans', qty: 4, price: 30 }, { name: 'Stella Artois 6 x 11 OZ Bottles', qty: 5, price: 10 },
+  { name: 'Bread & Butter Chardonnay - 750 ML', qty: 3, price: 12 }, { name: 'Josh Cellars Chardonnay - 750 ML', qty: 50, price: 12 },
+  { name: 'Josh Cellars Cabernet Sauvignon - 750 ML', qty: 50, price: 12 }];
+const rmNames = m => QE.applyEdits(beers, QE.parseEdits(m)).changes.filter(c => c.kind === 'removed').map(c => c.name);
+eq('"reduce/remove Michelob Ultra and Stella" removes both', rmNames('**Keep the local craft beers** (Bold City + Fish Camp) as-is and reduce/remove Michelob Ultra and Stella'),
+  ['Michelob Ultra 24 x 12 OZ Cans', 'Stella Artois 6 x 11 OZ Bottles']);
+eq('"Bread & Butter" stays one line', rmNames('remove the Bread & Butter'), ['Bread & Butter Chardonnay - 750 ML']);
+eq('italic bullets "_Remove X from proposal_"', rmNames('• _Remove Josh Cellars Chardonnay from proposal_\n• _Remove Josh Cellars Cabernet from proposal_\n• _Add 25 bottles of “Banshee” Cabernet_'),
+  ['Josh Cellars Chardonnay - 750 ML', 'Josh Cellars Cabernet Sauvignon - 750 ML']);
+eq('"* " bullets still bullets', rmNames('* remove the Stella\n* remove the Michelob'), ['Stella Artois 6 x 11 OZ Bottles', 'Michelob Ultra 24 x 12 OZ Cans']);
+
 console.log(failed ? '\nquote-edits: ' + failed + ' FAILED' : '\nquote-edits: all passed');
 if (failed) process.exit(1);
