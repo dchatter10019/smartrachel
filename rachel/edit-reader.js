@@ -143,6 +143,14 @@ function wantsReplaced(message, line) {
   return false;
 }
 
+// Does the message name this basket line at all (one of its distinctive words, as in wantsReplaced)?
+function lineNamed(message, line) {
+  const nrm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/['’]/g, '');
+  const lineW = nrm(line && (line.name || line.label)).replace(/\b\d+(?:\.\d+)?\s*(?:ml|l|oz)\b/g, ' ').split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !/^\d+$/.test(w) && !LINE_GENERIC.test(w));
+  const msgW = nrm(message).split(/[^a-z0-9]+/);
+  return lineW.some(w => msgW.includes(w));
+}
+
 // The model's ops checked against the basket and the shown products. -> { ok, ops: [{op, index, item, product, qty}], why }
 function validate(reading, basket, message) {
   if (!reading) return { ok: false, why: 'no reading' };
@@ -192,6 +200,16 @@ function validate(reading, basket, message) {
     // the Buffalo Trace picked next went in at 1x. Only when the reading adds nothing that could be its replacement.
     if (kind === 'remove' && !(reading.ops || []).some(x => x && x.op === 'add') && wantsReplaced(message, basket[index])) {
       console.log('[edit-reader] remove L' + o.line + ' NOT applied - customer wants it replaced (' + basket[index].name + ')');
+      continue;
+    }
+    // "let's go with Tito's Handmade Vodka 750ml" with 3x Grey Goose in the cart is a SWITCH the add-item route makes (it replaces
+    // the one vodka line at its qty) — not a removal of a line the message never names (F-0332, Nov 28 nightly: the model read
+    // "remove Grey Goose", the code removed it, then Tito's went in at 1x with "How many bottles?").
+    if (kind === 'remove' && !(reading.ops || []).some(x => x && (x.op === 'add' || x.op === 'replace')) && message
+        && /\b(?:go(?:ing)?\s+with|switch(?:ing)?\s+to|change\s+(?:it\s+)?to|let'?s\s+(?:do|get|try)|i'?ll\s+(?:take|have)|instead)\b/i.test(message)
+        && !/\b(?:remove|take\s+(?:out|off)|drop|delete|without|get\s+rid|no\s+more|don'?t\s+(?:need|want)|cancel|cut)\b/i.test(message)
+        && !lineNamed(message, basket[index])) {
+      console.log('[edit-reader] remove L' + o.line + ' NOT applied - the message switches to another product and never names ' + basket[index].name + ' (the add-item route decides)');
       continue;
     }
     // "They already have White Claw + Yuengling, so remove these" removes nothing else (Nov 25, on-hand.js removalAllowed).

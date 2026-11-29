@@ -5765,6 +5765,14 @@ app.post('/chat', async (req, res) => {
         else console.log('[qty] "how many" answer not bound — ' + (itq.length ? named.length + ' unconfirmed lines named in the question, ' + itq.length + ' in the basket' : 'basket empty') + '; LLM handles it');
       }
     }
+    // A pending "Change it to N, or add N more?" owns only a change/add answer (the same words the handler below reads); any
+    // other message ("estimated price") is classified as usual and the question dropped (F-0332, Nov 28 nightly: the classifier
+    // was skipped, the change dropped below and the model wrote its own estimate with no grand total).
+    if (state.pendingQtyChange && !state.orderStep && !state.proposalStep && !isInternalMsg
+        && !/\b(add|more|extra|another|on top|plus|change|chnage|yes|yeah|yep|sure|ok|okay|make|set|update|replace|that)\b/.test(String(message || '').toLowerCase())) {
+      console.log('[qty-change] pending change for ' + state.pendingQtyChange.name + ' dropped — ' + JSON.stringify(String(message).slice(0, 60)) + ' is not a change/add answer — classified');
+      state.pendingQtyChange = null; saveFlowState();
+    }
     if (!state.orderStep && !state.proposalStep && !(state.pendingQtyFor && qtyShaped) && !state.pendingQtyChange && !isInternalMsg) {   // a pending change-vs-add answer is handled below (pendingQtyChange)
       try {
         const { classifyIntent, groundedRef } = require('./classify-intent.js');

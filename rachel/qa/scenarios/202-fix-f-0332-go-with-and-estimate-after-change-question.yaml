@@ -1,0 +1,25 @@
+name: fix-f-0332-go-with-and-estimate-after-change-question
+format: slack
+tags: [slack]
+# F-0332 (Nov 28 nightly: go-with-routed-add-item-replaces, already-in-basket).
+# (1) "let's go with Tito's Handmade Vodka 750ml" with 3x Grey Goose in the cart: the edit reader's model read "remove
+#     Grey Goose" though the message never names it; the code removed it, then the add-item route found no vodka line to
+#     replace and added Tito's at 1x ("How many bottles?"). A removal of a line the message does not name, on a switch
+#     phrase with no removal word, is not applied — the add-item route replaces the vodka line at its 3 bottles.
+# (2) "estimated price" right after "Change it to 1, or add 1 more?": the pending question skipped the intent classifier,
+#     the change was dropped and the model wrote its own estimate ("Estimated total", no grand total). A message that is
+#     not a change/add answer is classified as usual (not asserted here: reaching that question depends on the classifier;
+#     already-in-basket covers it).
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "425 W 53rd St, New York, NY 10019"
+  - send: "I need 3 Grey Goose Vodka 750ml and 4 Patron Silver 750ml"
+    expect: {contains: ["Grey Goose", "Patr"]}
+  - send: "let's go with Tito's Handmade Vodka 750ml"
+    expect:
+      matches: "(?i)3x Tito"
+      not_contains: ["How many bottles"]
+      log_not_contains: ['APPLIED in code: ["removed Grey Goose']
+  - send: "show my basket"
+    expect: {matches: "(?i)3x Tito", not_contains: ["Grey Goose"]}
