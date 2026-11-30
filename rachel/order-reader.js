@@ -45,7 +45,16 @@ function customerOnly(t) {
   const rf = x.search(/^\s*From:.*rachelai@getbevvi\.com/im); if (rf >= 0) x = x.slice(0, rf);
   return x.trim();
 }
+// Chat checkout (Slack, WhatsApp, rachel_chat; Nov 30, DC: "build it"): the same form for ONE chat message answering Rachel's
+// checkout question ("tomorrow at 4 pm est" saved "est" as the driver note — the text after the time was taken as the note).
+const CHAT_NOTE = 'THIS IS A CHAT MESSAGE, not an email: treat the NEW MESSAGE as the new email (from "new"). A time zone ("est", "ET", '
+  + '"Pacific") or a date after the time is the delivery zone / date, never instructions.';
 function prompt(newText, o) {
+  if (o.chat) {
+    return CHAT_NOTE + '\nTODAY: ' + o.today + '\nWHAT THE ORDER STILL NEEDS: ' + ((o.needs || []).join('; ') || 'delivery date/time, driver instructions') + '\n\n'
+      + 'RACHEL\'S LAST MESSAGE (context only — never a source of values):\n"""\n' + String(o.lastReply || '(none)').slice(-1500) + '\n"""\n\n'
+      + 'NEW MESSAGE:\n"""\n' + String(newText || '').slice(0, 3000) + '\n"""';
+  }
   const earlier = (o.earlier || []).map(customerOnly).filter(Boolean).slice(-8);
   return 'TODAY: ' + o.today + '\nSENDER: ' + (o.sender || '') + '\nWHAT THE ORDER STILL NEEDS: ' + ((o.needs || []).join('; ') || 'nothing — it may be complete') + '\n\n'
     + 'RACHEL\'S LAST EMAIL (context only — never a source of values):\n"""\n' + String(o.lastReply || '(none)').slice(-1500) + '\n"""\n\n'
@@ -148,4 +157,4 @@ function check(rd, ctx = {}) {
   return out;
 }
 
-module.exports = { read, check, prompt, customerOnly, SYSTEM };
+module.exports = { read, check, prompt, customerOnly, SYSTEM, CHAT_NOTE };

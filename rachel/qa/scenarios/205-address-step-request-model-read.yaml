@@ -1,0 +1,17 @@
+name: address-step-request-model-read
+# Nov 30 (DC: "build it"): at the address question the fact reader decides whether a short message with a number is a
+# drinks request or an address ("need 1 bottle of rufino prosecco" was geocoded and lost; "3 cases of stella" has none of
+# the request words the old pattern knew). A request is held and run after the address.
+format: plain
+fresh: true
+tags: [order]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "3 cases of stella"
+    expect:
+      matches: "(?i)first, what'?s your delivery address"
+      log_contains: ["[addr] the model read"]
+  - send: "425 W 53rd St, New York, NY 10019"
+    expect:
+      matches: "(?i)stella"

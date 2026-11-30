@@ -1429,6 +1429,21 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   instructions.js: a stand-in line answers the request it is labeled with (label / match.asked), and "want to order" alone is
   not a task. Scenario 204 (plain), qa/unit/slack-nov30.test.js.
 
+- MODEL READS CHAT CHECKOUT + ADDRESS-OR-REQUEST + REMEMBERED COUNT (Nov 30, DC: "was it a result of regex? ... build it"),
+  every /chat channel (Slack, WhatsApp, rachel_chat; email keeps its EMAIL ORDER reader). (1) order-reader.js chat mode
+  (read(text, {chat: true}), CHAT_NOTE prompt; same form + check()) at the checkout answer: confirm_known and the "Ordering as
+  ... — tell me if any of that should change" details step (server.js readChatOrder / chatOrderNote / chatOrderWhen): the
+  customer contact change, the delivery date/time/zone (passed to validateDeliveryTime as one phrase) and the driver note
+  (instructions + the ON-SITE contact — "call Diana 212-555-0100" is never the customer's phone; contactChangeIn had taken
+  it) come from the model; contactChangeIn / time-tail.js / the inline regexes only when there is no reading; differences ->
+  FR.gap order_contact / order_email|phone|name / driver_note (reader_gap). "..., it's Jordan Smith" no longer loses the time.
+  (2) Address question: a short message with a number and no street word -> the fact reader decides (adds / drink_types /
+  proposal ask, no delivery_address = a request, held even without request words: "3 cases of stella", "2 Tito's please";
+  [addr] the model read ... as ...; FR.gap address_or_request); REQ_SHAPED only with no reading. (3) state.lastDetectedQty
+  (captureQty): the pattern's count stands until the fact reader's reading arrives; ONE product added with a count = that
+  count, else the pattern's guess is undone ([qty] remembered count / NOT remembered; FR.gap order_quantity). Adds the
+  order-reader call (~$0.004) to the checkout time answer. Scenario 205, qa/unit/slack-nov30.test.js.
+
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days
   so PDFs sent before Oct 15 still open (ask DC first; nginx).

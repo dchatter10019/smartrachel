@@ -2952,13 +2952,22 @@ app.post('/chat', async (req, res) => {
     (function captureQty() {
       const wordToNumQ = { 'a': 1, 'an': 1, 'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
         'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10 };
+      const prevQ = state.lastDetectedQty;
       const digitMatchQ = message.match(/\b(\d+)\s*(bottle|bottles|case|cases|pack|packs)\b/i);
-      if (digitMatchQ) {
-        state.lastDetectedQty = parseInt(digitMatchQ[1]);
-        return;
-      }
-      const wordMatchQ = msgLower.match(/\b(a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s+bottle/);
-      if (wordMatchQ) state.lastDetectedQty = wordToNumQ[wordMatchQ[1]];
+      const wordMatchQ = digitMatchQ ? null : msgLower.match(/\b(a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s+bottle/);
+      const patQ = digitMatchQ ? parseInt(digitMatchQ[1]) : wordMatchQ ? wordToNumQ[wordMatchQ[1]] : null;
+      if (patQ) state.lastDetectedQty = patQ;   // until the model's reading arrives
+      // The MODEL's reading of this message decides (Nov 30, DC: "build it"): ONE product added with a count = that count;
+      // several products, or none, = no single remembered count (the pattern's guess is undone). No reading = the pattern.
+      if (/^__/.test(String(message || ''))) return;
+      FR.factsFor(message, { qa: isQA }).then(f => {
+        if (!f) return;
+        const a = Array.isArray(f.adds) ? f.adds : [];
+        const mQ = a.length === 1 && Number(a[0].qty) > 0 ? Number(a[0].qty) : null;
+        if ((mQ || patQ) && mQ !== patQ) FR.gap('order_quantity', patQ ? (mQ ? 'disagree' : 'model_missed') : 'missed', patQ, mQ, frCtx);
+        if (mQ) { if (state.lastDetectedQty !== mQ) { state.lastDetectedQty = mQ; saveFlowState(); } console.log('[qty] remembered count ' + mQ + ' (the model read one product added: ' + JSON.stringify(a[0].product) + ')'); }
+        else if (patQ && state.lastDetectedQty === patQ) { state.lastDetectedQty = prevQ; saveFlowState(); console.log('[qty] the pattern\'s count ' + patQ + ' NOT remembered — the model read ' + (a.length ? a.length + ' products' : 'no product added with a count')); }
+      }).catch(() => {});
     })();
     const yesWords = ['yes', 'yeah', 'yep', 'sure', 'ok', 'okay', 'correct', 'confirmed', 'use it', 'go ahead', 'absolutely', 'i am', 'i\'m over', 'over 21'];
     const noWords = ['no', 'nope', 'not yet', 'i\'m not', 'im not', 'under 21'];
@@ -3308,7 +3317,23 @@ app.post('/chat', async (req, res) => {
     // A short message is address-like unless it is a drinks request: "need 1 bottle of rufino prosecco" at the address
     // question was geocoded ("I couldn't find that address") and the request was lost (Nov 30, DC on Slack).
     const REQ_SHAPED = /\b\d{1,4}\s*(?:x\s+)?(?:bottles?|btls?|cases?|packs?|cans?|six[- ]?packs?|12[- ]?packs?)\b|^\s*(?:i\s+)?(?:need|want|order|get me|looking for|do you have|can i get|add)\b/i;
-    const addrLike = !!require('./address-extract.js').findAddress(message) || STREET_W.test(message) || (message.trim().split(/\s+/).length <= 8 && !REQ_SHAPED.test(message));
+    const strongAddr = !!require('./address-extract.js').findAddress(message) || STREET_W.test(message);
+    let addrLike = strongAddr || (message.trim().split(/\s+/).length <= 8 && !REQ_SHAPED.test(message));
+    let addrModelReq = false;   // the model read this message as a drinks request (held below, whatever its words)
+    // The model decides between a short drinks request and an address (Nov 30, DC: "build it"): only for a short message with a
+    // number and no street word, at an address question. Its reading: an add / drink kinds / proposal ask and no delivery
+    // address = a request (held); a delivery address = address-like. REQ_SHAPED above is the fallback with no reading.
+    if (!strongAddr && ['addr', 'addr_new'].includes(state.step) && message.trim().split(/\s+/).length <= 8 && /\b\d{1,6}\s+[A-Za-z]/.test(message)) {
+      let fa = null; try { fa = await FR.factsFor(message, { qa: isQA }); } catch (e) {}
+      if (fa) {
+        const isReq = !fa.delivery_address && ((fa.adds && fa.adds.length) || (fa.drink_types && fa.drink_types.length) || fa.proposal_request || (fa.brand_choices && fa.brand_choices.length));
+        const modelLike = fa.delivery_address ? true : isReq ? false : addrLike;
+        if (modelLike !== addrLike) FR.gap('address_or_request', 'disagree', addrLike ? 'address' : 'request', modelLike ? 'address' : 'request', frCtx);
+        console.log('[addr] the model read ' + JSON.stringify(message).slice(0, 60) + ' as ' + (modelLike ? 'an address' : 'a request') + (fa.delivery_address ? ' (' + JSON.stringify(fa.delivery_address).slice(0, 60) + ')' : ''));
+        addrLike = modelLike;
+        addrModelReq = !modelLike;
+      }
+    }
     if ((['addr', 'addr_new'].includes(state.step) || (state.orderStep === 'confirm' && /\b(address|deliver to|delivery location)\b/i.test(message)))
         && /\b\d{1,6}\s+(?:[A-Za-z]|\d{1,3}(?:st|nd|rd|th)\b)/i.test(message) && !/^\s*(yes|yeah|yep|no|nope|same)\b[\s.!]*$/i.test(message)
         && (addrLike || (console.log('[addr] not geocoded — not address-like: ' + JSON.stringify(message).slice(0, 70)), false))) {   // only a BARE yes/no is skipped; 'no, use 11 Broadway...' is geocoded
@@ -3393,7 +3418,7 @@ app.post('/chat', async (req, res) => {
         // address, as at the age gate; anything else gets a concrete example, not the same line.
         // Digits are fine when the message isn't address-like ("revise the package ... 150 guests, $1,500"; Oct 7).
         const looksLikeRequest = (!/\d/.test(message) || !addrLike) && message.split(/\s+/).length >= 2 && /\b(want|need|order|looking|do you|have|show|price|how much|bottles?|wine|beer|vodka|tequila|whiskey|bourbon|champagne|spirits|party|event|recommend|package|guests?|budget|revise|add|change)\b/i.test(message);
-        if (looksLikeRequest && !state.pendingIntent && !freshTurn) {
+        if ((looksLikeRequest || addrModelReq) && !state.pendingIntent && !freshTurn) {
           state.pendingIntent = message; saveFlowState();
           console.log('[addr] request at the address step — held for after the address: ' + JSON.stringify(message).slice(0, 70));
           const askR = 'Happy to help with that — first, what\'s your delivery address? (street, city, state and zip, e.g. "425 W 53rd St, New York, NY 10019")';
@@ -6460,15 +6485,57 @@ app.post('/chat', async (req, res) => {
       .replace(/\*([^*]+)\*/g, '$1').replace(/_([^_]+)_/g, '$1')
       .replace(/^\s*>\s*/gm, '').replace(/\s+/g, ' ').trim();
     if (state.orderStep) message = cleanSlackText(message);
+    // ORDER READER on chat checkout (order-reader.js, chat mode; Nov 30, DC: "build it"): the model fills the order form from the
+    // answer to Rachel's checkout question; check() keeps only values whose quote is in the message. null = no reading (the
+    // patterns decide). Used by confirm_known and the "Ordering as ... — tell me if any of that should change" details step.
+    async function readChatOrder(text) {
+      try {
+        const rd = await OR.read(text, { chat: true, lastReply: String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || ''), needs: ['delivery date and time', 'driver instructions'], qa: isQA });
+        if (!rd) return null;
+        const ck = OR.check(rd, { newText: text, earlierTexts: [], staffNames: [], rachelTexts: (lastRepliesBySession[sessionKey] || []).slice(-3), zoneOf: z => explicitZoneIn(z) || zoneStatedIn(z), zone: state.custZone || zoneForAddress(state.address) });
+        console.log('[order-reader] chat checkout: ' + JSON.stringify(Object.fromEntries(Object.entries(ck.fields.new).map(([k, v]) => [k, v.value]))) + (ck.rejected.length ? ' | DROPPED ' + JSON.stringify(ck.rejected) : ''));
+        return ck.fields.new;
+      } catch (e) { console.log('[order-reader] chat checkout error (' + e.message + ') — the patterns decide'); return null; }
+    }
+    // The driver's note from the form: the instructions + the on-site contact (never the customer's own contact).
+    function chatOrderNote(f) {
+      const parts = [];
+      if (f.instructions && f.instructions.value) parts.push(f.instructions.value.replace(/[.\s]+$/, ''));
+      if (f.onsite_name || f.onsite_phone) {
+        const os = [f.onsite_name && f.onsite_name.value, f.onsite_phone && f.onsite_phone.value].filter(Boolean).join(', ');
+        if (!parts.some(p => (f.onsite_name && p.includes(f.onsite_name.value)) || (f.onsite_phone && p.replace(/\D/g, '').includes(f.onsite_phone.value.replace(/\D/g, ''))))) parts.push('On-site contact: ' + os);
+      }
+      return parts.join('. ');
+    }
+    // The delivery date / time / zone the form read, as one phrase for validateDeliveryTime ('' = none read).
+    function chatOrderWhen(f) {
+      if (!f || !(f.time || f.date)) return '';
+      return [f.date && f.date.value, f.time && ('at ' + f.time.value), f.zone && f.zone.value].filter(Boolean).join(' ');
+    }
     if (state.orderStep === 'confirm_known') {
       const t = message.trim();
+      // ORDER READER on chat (Nov 30, DC: "build it"): the model reads the answer to "I'll place this as ... What delivery date
+      // and time?" into the order form (contact changes, driver note); the code checks every value against the message
+      // (order-reader.js check) and acts. The patterns below are the fallback when there is no reading; where they read
+      // differently the model's value is used and a reader_gap is recorded. ("tomorrow at 4 pm est" saved "est" as the note.)
+      const fk = await readChatOrder(t);
       // Inline corrections override the pre-filled values.
-      const em = t.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
-      if (em) state.orderData.email = em[0];
-      const ph = t.match(/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/);
-      if (ph) state.orderData.phone = ph[0].replace(/\D/g, '');
-      const nm = t.match(/(?:name is|i'?m|it'?s)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)/);
-      if (nm) state.orderData.name = nm[1];
+      const emP = (t.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/) || [])[0] || '';
+      const phP = ((t.match(/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/) || [])[0] || '').replace(/\D/g, '');
+      const nmP = (t.match(/(?:name is|i'?m|it'?s)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)/) || [])[1] || '';
+      const pickK = (field, code, model, same) => {
+        if (!fk) return code;
+        if (model && code && !same(code, model)) FR.gap('order_' + field, 'disagree', code, model, frCtx);
+        else if (code && !model) FR.gap('order_' + field, 'model_missed', code, null, frCtx);
+        else if (model && !code) FR.gap('order_' + field, 'missed', null, model, frCtx);
+        return model || '';
+      };
+      const emK = pickK('email', emP, fk && fk.email && fk.email.value, (a, b) => a.toLowerCase() === b.toLowerCase());
+      const phK = pickK('phone', phP, fk && fk.phone && fk.phone.value.replace(/\D/g, '').slice(-10), (a, b) => a.slice(-10) === b.slice(-10));
+      const nmK = pickK('name', nmP, fk && fk.name && fk.name.value.split(/\s+/).length >= 2 ? fk.name.value : '', (a, b) => a.toLowerCase() === b.toLowerCase());
+      if (emK) state.orderData.email = emK;
+      if (phK) state.orderData.phone = phK;
+      if (nmK) state.orderData.name = nmK;
       // Route the rest (time and/or instructions) into the existing details handler.
       // If we know the date, combine it with the stated time so validation sees a full datetime.
       const timeOnly = t.match(/\b(\d{1,2}(?::\d{2})?\s*(?:am|pm)|noon|midnight)\b/i);
@@ -6480,10 +6547,16 @@ app.post('/chat', async (req, res) => {
       }
       // Anything after the time phrase is treated as instructions (customers often say
       // "5pm, buzzer 4B"). If none, the details step will ask.
-      if (timeOnly) {
-        const after = require('./time-tail.js').noteAfterTime(t.slice(t.toLowerCase().indexOf(timeOnly[1].toLowerCase()) + timeOnly[1].length));
-        if (after && !/^(none|no|nothing)$/i.test(after)) { setDriverNote(state.orderData, after); state.orderData.instructions_asked = true; }
-        else if (after !== t.slice(t.toLowerCase().indexOf(timeOnly[1].toLowerCase()) + timeOnly[1].length).replace(/^[\s,;.\-—]+/, '').trim()) console.log('[order] text after the time is a zone / date, not a driver note: ' + JSON.stringify(t).slice(0, 60));
+      {
+        const codeNote = timeOnly ? require('./time-tail.js').noteAfterTime(t.slice(t.toLowerCase().indexOf(timeOnly[1].toLowerCase()) + timeOnly[1].length)) : '';
+        const modelNote = fk ? chatOrderNote(fk) : null;
+        const note = modelNote !== null ? modelNote : codeNote;
+        if (modelNote !== null && modelNote !== codeNote) {
+          FR.gap('driver_note', codeNote ? (modelNote ? 'disagree' : 'model_missed') : 'missed', codeNote || null, modelNote || null, frCtx);
+          console.log('[order] driver note: the model read ' + JSON.stringify(modelNote) + ', the pattern ' + JSON.stringify(codeNote) + ' — the model\'s reading is used');
+        }
+        if (note && !/^(none|no|nothing)$/i.test(note)) { setDriverNote(state.orderData, note); state.orderData.instructions_asked = true; console.log('[order] driver note from the time answer: ' + JSON.stringify(note)); }
+        else if (timeOnly) console.log('[order] no driver note in the time answer — asked next: ' + JSON.stringify(t).slice(0, 60));
       }
       state.orderStep = 'details';
       saveFlowState();
@@ -6661,7 +6734,23 @@ app.post('/chat', async (req, res) => {
      if (state.orderData.contactOffered && !state.orderData.datetime_validated) {
       state.orderData.contactOffered = false;
       let cc = null; try { cc = contacts.contactChangeIn(message); } catch (e) {}
-      if (!cc) {
+      // The model's form first (Nov 30: "tomorrow 5pm ET, buzzer 4B and call Diana 212-555-0100" — the pattern took Diana's
+      // on-site phone as the CUSTOMER's phone and dropped the note; "..., it's Jordan Smith" took the name and lost the time).
+      const fkD = await readChatOrder(message);
+      if (fkD) {
+        const ccM = {};
+        if (fkD.name && fkD.name.value.split(/\s+/).length >= 2) ccM.name = fkD.name.value;
+        if (fkD.phone) ccM.phone = fkD.phone.value;
+        if (fkD.email) ccM.email = fkD.email.value;
+        const codeC = cc ? JSON.stringify({ name: cc.name, phone: cc.phone, email: cc.email }) : null;
+        if (codeC !== (Object.keys(ccM).length ? JSON.stringify({ name: ccM.name, phone: ccM.phone, email: ccM.email }) : null)) FR.gap('order_contact', cc ? (Object.keys(ccM).length ? 'disagree' : 'model_missed') : 'missed', cc ? { name: cc.name, phone: cc.phone, email: cc.email } : null, ccM, frCtx);
+        const whenM = chatOrderWhen(fkD), noteM = chatOrderNote(fkD);
+        if (noteM) { setDriverNote(state.orderData, noteM); state.orderData.instructions_asked = true; console.log('[order] driver note from the time answer (model): ' + JSON.stringify(noteM)); }
+        cc = Object.keys(ccM).length ? Object.assign(ccM, { rest: whenM || '' }) : null;
+        if (!cc && whenM) { message = whenM; msgLower = message.toLowerCase(); console.log('[order] delivery time read by the model: ' + JSON.stringify(whenM)); }
+        else if (!cc && !whenM) console.log('[order] the model read no contact change and no time in ' + JSON.stringify(message).slice(0, 60));
+      }
+      if (!cc && !fkD) {
         try {
           const fc = ((await FR.factsFor(message, { qa: isQA })) || {}).contact || null;
           const nmOk = fc && fc.name && fc.name.trim().split(/\s+/).length >= 2 && message.includes(fc.name);
