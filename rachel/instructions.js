@@ -86,6 +86,8 @@ function unaddressed(instrs, reply, before, after) {
   const FIELD = /^\s*(?:[-•*]\s*)?(?:head ?count|guests?|guest count|number of (?:guests|people)|people|attendees|budget|duration|length|event (?:date|time|length)|date|delivery (?:time|date|address|window|contact)|address|time|location|venue|occasion|event type|client|company|(?:on-?site |delivery )?contact|phone(?: number)?|cell|mobile|tel|e-?mail|name|po(?: number)?|window|requests?|special requests?|notes?|menu|drinks?|beverages?|theme|style|preferences?|crowd|demographics?|comments?|details)\s*:/i;
   return instrs.filter(instr => {
     if (APPROVAL.test(String(instr))) return false;
+    // Order intent alone ("want to order", "I'd like to place the order") — the reply's order offer answers it (Nov 30).
+    if (/^\s*(?:i\s+|we\s+)?(?:want|would like|'?d like|need|like|wanna|ready)\s+to\s+(?:order|buy|purchase|place\s+(?:the|an|this|my)?\s*order)(?:\s+(?:this|these|it|them|now|please))*\s*[.!]*\s*$/i.test(String(instr))) return false;
     // Slack sends "&" as "&amp;" ("Event Date &amp; Time: 12/9, 4:00 PM" was a task, Nov 25); "Date & Time" is a date field
     if (FIELD.test(String(instr).replace(/\*/g, '').replace(/&amp;/g, '&').replace(/\b(date|time)\s*(?:&|and|\/)\s*(?:date|time)\b/i, '$1'))) return false;
     // A basket line pasted back as Rachel prints it ("4x New Amsterdam Gluten Free Vodka - 750 ML — $16.67 ea = $66.68"),
@@ -102,7 +104,10 @@ function unaddressed(instrs, reply, before, after) {
     { const nameP = norm(String(instr).replace(/\s+[—–]\s.*$|\s+-\s+\$.*$/, ''));
       if (nameP.length >= 6 && (after || []).some(it => !b.has(key(it)) && key(it).indexOf(nameP.replace(/\s+/g, ' ').trim()) === 0)) return false; }
     const num = (norm(instr.replace(/\b\d{1,2}\s*x\s*\d+(?:\.\d+)?\s*(?:oz|ml|l|fl ?oz)\b/gi, ' ')).match(/\bto\s+(\d{1,3})\b|\b(\d{1,3})\s*(?:bottles?|x\b)/) || []).slice(1).find(Boolean);
-    const matches = it => kw.some(w => has(key(it), w) || spiritType(it.name || it.label) === w || (w === 'whisky' && spiritType(it.name) === 'whiskey'));
+    // A stand-in line answers the request it is labeled with ("15 x Nicolas Idiart Sancerre" -> 15x Cloudy Bay, shown with its
+    // reason) — never "I haven't done this one yet" (Nov 30, DC on Slack).
+    const asked = it => norm([it.label, it.match && it.match.asked].filter(Boolean).join(' '));
+    const matches = it => kw.some(w => has(key(it), w) || (asked(it) && has(asked(it), w)) || spiritType(it.name || it.label) === w || (w === 'whisky' && spiritType(it.name) === 'whiskey'));
     if (num) {
       if ((after || []).some(it => matches(it) && q(it) === Number(num) && b.get(key(it)) !== q(it))) return false;
       return !(kw.some(w => has(r, w)) && has(r, num));

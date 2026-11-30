@@ -1416,6 +1416,19 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   product_query of only style phrases becomes that recommendation. Stale tests fixed for catalog / date drift (1 Rockefeller
   Plaza is 10020; no Cakebread Chardonnay in NYC; Hess Allomi Cab carried; Budweiser 30/36 gone at 02110; past dates).
 
+- Nov 30 Slack review (DC: Sancerre at 1076 Madison Ave 10028; Ruffino at 11 Madison Ave 10010, order
+  BEVVI-AI-INFO-20261130-141829 placed for 1 bottle when "2" was said), every /chat channel. (1) A one-line cart's confirmed
+  qty beats state.lastDetectedQty (an OLDER message's "1 bottle") at checkout ([order] quantity N from the cart line); the
+  "How many bottles?" answer clears it and saves the basket ([qty] X set to N). (2) Text after the time at the known-contact
+  step ("tomorrow at 4 pm est") that is only a zone / date is not the driver note (rachel/time-tail.js noteAfterTime; "est"
+  was the delivery instructions and the driver question was skipped). (3) An empty model body before a CTA gets "Got it."
+  (4) At the address question a short drinks request ("need 1 bottle of X") is held, never geocoded (server.js REQ_SHAPED).
+  (5) A pasted option line picks the listed option by its price / exact name (multipick.js matchListedByName message arg).
+  (6) add-item: a named producer the store doesn't carry ("Nicolas Idiart Sancerre", product_query NOT FOUND) is said and the
+  region's wines listed as options — the "sancerre" synonym search never adds one ([add-item] NOT FOUND ...). (7)
+  instructions.js: a stand-in line answers the request it is labeled with (label / match.asked), and "want to order" alone is
+  not a task. Scenario 204 (plain), qa/unit/slack-nov30.test.js.
+
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days
   so PDFs sent before Oct 15 still open (ask DC first; nginx).

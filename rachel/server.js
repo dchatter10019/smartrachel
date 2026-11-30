@@ -3305,7 +3305,10 @@ app.post('/chat', async (req, res) => {
       }
     }
     const STREET_W = /\b\d{1,6}\s+(?:[A-Za-z0-9'.-]+\s+){0,4}?(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Way|Pl|Place|Ct|Court|Pkwy|Parkway|Ter|Terrace|Sq|Square|Hwy|Highway|Cir|Circle|Plaza|Row|Wharf|Pier|Broadway|Bowery)\b\.?/i;
-    const addrLike = !!require('./address-extract.js').findAddress(message) || STREET_W.test(message) || message.trim().split(/\s+/).length <= 8;
+    // A short message is address-like unless it is a drinks request: "need 1 bottle of rufino prosecco" at the address
+    // question was geocoded ("I couldn't find that address") and the request was lost (Nov 30, DC on Slack).
+    const REQ_SHAPED = /\b\d{1,4}\s*(?:x\s+)?(?:bottles?|btls?|cases?|packs?|cans?|six[- ]?packs?|12[- ]?packs?)\b|^\s*(?:i\s+)?(?:need|want|order|get me|looking for|do you have|can i get|add)\b/i;
+    const addrLike = !!require('./address-extract.js').findAddress(message) || STREET_W.test(message) || (message.trim().split(/\s+/).length <= 8 && !REQ_SHAPED.test(message));
     if ((['addr', 'addr_new'].includes(state.step) || (state.orderStep === 'confirm' && /\b(address|deliver to|delivery location)\b/i.test(message)))
         && /\b\d{1,6}\s+(?:[A-Za-z]|\d{1,3}(?:st|nd|rd|th)\b)/i.test(message) && !/^\s*(yes|yeah|yep|no|nope|same)\b[\s.!]*$/i.test(message)
         && (addrLike || (console.log('[addr] not geocoded — not address-like: ' + JSON.stringify(message).slice(0, 70)), false))) {   // only a BARE yes/no is skipped; 'no, use 11 Broadway...' is geocoded
@@ -5328,7 +5331,10 @@ app.post('/chat', async (req, res) => {
             if (c) {
               const t0 = t; t = cta.scrubGenericQuestions(t);
               if (t !== t0.trimEnd()) console.log('[cta] removed generic question(s) from the body — the CTA is the one question');
-              t = t.trimEnd() + '\n\n' + c.text;
+              // An empty body (the model wrote nothing) gets a short acknowledgement, never a blank line before the CTA
+              // (Nov 30, DC on Slack: "no" to "Anything else?" came back as "\n\nWould you like me to place the order...").
+              if (!String(t || '').trim()) console.log('[cta] empty reply body — "Got it." before the CTA');
+              t = (String(t || '').trim() ? t.trimEnd() + '\n\n' : 'Got it. ') + c.text;
               st.lastCta = { id: c.id, product: turn.product || null, qty: turn.offerQty || 0, stated: turn.statedQty || 0, substitute: turn.substitute || null, at: Date.now() };
               events.note({ cta_id: c.id });
             }
@@ -5979,10 +5985,10 @@ app.post('/chat', async (req, res) => {
       try {
         // A name from Rachel's own recent option list is that product — never re-searched
         // (multipick.js matchListedByName). Several listed fits -> ask among THOSE only.
-        const listedM = require('./multipick.js').matchListedByName(require('./classify-intent.js').groundedRef(clsRef, message) || clsRef, (lastRepliesBySession[sessionKey] || []).slice(-3));
+        const listedM = require('./multipick.js').matchListedByName(require('./classify-intent.js').groundedRef(clsRef, message) || clsRef, (lastRepliesBySession[sessionKey] || []).slice(-3), message);
         const listed = listedM && listedM.matches.length ? listedM.matches.map(o => ({ name: o.name, price: o.price, salePrice: o.price, sizeStr: o.size })) : null;
         if (listedM) console.log('[add-item] listed-name ' + JSON.stringify(clsRef) + ': ' + listedM.matches.length + ' of ' + listedM.listSize + ' listed options fit' + (listed ? ' -> ' + JSON.stringify(listed.map(p => p.name)) : ' — searching the catalog'));
-        let prods = listed, stockQ = null;
+        let prods = listed, stockQ = null, namedNotFound = false;
         if (!prods) {
           const rr = await fetch(STAGING.SA_URL, {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream' },
@@ -5993,6 +5999,7 @@ app.post('/chat', async (req, res) => {
           const rres = rd ? JSON.parse(rd.result.content[0].text) : null;
           prods = (rres && rres.results && rres.results[0] && rres.results[0].products) || [];
           stockQ = (rres && rres.results && rres.results[0] && rres.results[0].stock) || null;   // stock.js: the named product is short
+          namedNotFound = !prods.length && !!(rres && rres.results && rres.results[0] && rres.results[0].found === false);
         }
         // Relevance on DESCRIPTIVE requests. Real case: 'Red Wine (French Burgundy) 750ml'
         // matched the generic words and returned Chiantis and Merlots, presented as if they
@@ -6021,6 +6028,21 @@ app.post('/chat', async (req, res) => {
           // ALL region/varietal terms must appear ('napa cabernet' must not pass a Napa Merlot or a
           // Bonterra Cabernet); cap the list so 13 options never happen.
           const relevant = prods.filter(pr => regionTerms.every(t => WINE_SYN[t].some(sy => nzr(pr.name).indexOf(nzr(sy)) >= 0))).slice(0, 6);
+          // The customer named a PRODUCER the store doesn't carry ("Nicolas Idiart Sancerre": product_query NOT FOUND, so only
+          // the "sancerre" synonym search found anything). Those are other producers' wines — offered as options, never added
+          // as if they were the one named (Nov 30, DC on Slack: "I want Nicolas Idiart Sancerre" -> "Added Marie du Lac
+          // Sancerre", and "no Nicolas Idiart Sancerre" removed it and added it again).
+          const producerWords = distinct.filter(w => !WINE_SYN[w] && !regionTerms.includes(w));
+          if (relevant.length && namedNotFound && producerWords.length) {
+            const linesNF = relevant.map((pr, i) => (i + 1) + '. ' + pr.name + (pr.sizeStr && pr.name.indexOf(pr.sizeStr) < 0 ? ' — ' + pr.sizeStr : '') + ' — $' + (parseFloat(pr.salePrice || pr.price) || 0).toFixed(2));
+            { let itN = []; try { itN = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
+              const intN = AR.intentFor(message, itN, basketLineFor);
+              state.pendingAddIntent = { intent: intN, options: relevant.map(pr => pr.name), at: Date.now() }; }
+            state.notFoundAsk = { message, at: Date.now() }; saveFlowState();
+            console.log('[add-item] NOT FOUND ' + JSON.stringify(clsRef) + ' (producer words ' + JSON.stringify(producerWords) + ' on no product) — ' + relevant.length + ' other ' + regionTerms.join(' ') + ' wine(s) offered, nothing added');
+            const rNF = 'I couldn\'t find ' + clsRef + ' at the store that delivers to ' + (state.address || 'your address') + '. The ' + regionTerms.map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') + ' this store has:\n\n' + linesNF.join('\n') + '\n\nWant one of these instead?';
+            return res.json({ text: rNF, response: rNF });
+          }
           if (relevant.length) prods = relevant;
           else {
             const closest = prods.slice(0, 4).map((pr, i) => (i + 1) + '. ' + pr.name + ' — $' + (parseFloat(pr.salePrice || pr.price) || 0).toFixed(2)).join('\n');
@@ -6357,7 +6379,13 @@ app.post('/chat', async (req, res) => {
         const wordMatch = message.toLowerCase().match(/\b(a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s+bottle/);
         if (wordMatch) preParsedQty = wordToNum[wordMatch[1]];
       }
-      const finalQtyForOrder = preParsedQty || state.lastDetectedQty || null;
+      // The cart line's confirmed quantity beats a count read from an OLDER message (Nov 30, DC on Slack: "need 1 bottle of
+      // rufino prosecco" at the address step left lastDetectedQty 1; he then picked Ruffino and answered "2" — the order was
+      // placed for 1). Only a count in THIS message overrides the line.
+      let lineConfirmedQty = null;
+      { try { const itQ = JSON.parse(state.lastLineItems || '[]'); if (itQ.length === 1 && itQ[0].qty_confirmed) lineConfirmedQty = Number(itQ[0].qty || itQ[0].quantity) || null; } catch (e) {} }
+      if (!preParsedQty && lineConfirmedQty && state.lastDetectedQty && state.lastDetectedQty !== lineConfirmedQty) console.log('[order] quantity ' + lineConfirmedQty + ' from the cart line — the earlier message\'s ' + state.lastDetectedQty + ' NOT used');
+      const finalQtyForOrder = preParsedQty || (lineConfirmedQty ? null : state.lastDetectedQty) || null;   // a confirmed line goes on to the qty_confirmed branch below
       if (finalQtyForOrder && finalQtyForOrder > 0) {
         state.orderData.qty = finalQtyForOrder;
         // Pre-fill from what we already know: name/phone from the previous successful
@@ -6453,8 +6481,9 @@ app.post('/chat', async (req, res) => {
       // Anything after the time phrase is treated as instructions (customers often say
       // "5pm, buzzer 4B"). If none, the details step will ask.
       if (timeOnly) {
-        const after = t.slice(t.toLowerCase().indexOf(timeOnly[1].toLowerCase()) + timeOnly[1].length).replace(/^[\s,;.\-—]+/, '').trim();
+        const after = require('./time-tail.js').noteAfterTime(t.slice(t.toLowerCase().indexOf(timeOnly[1].toLowerCase()) + timeOnly[1].length));
         if (after && !/^(none|no|nothing)$/i.test(after)) { setDriverNote(state.orderData, after); state.orderData.instructions_asked = true; }
+        else if (after !== t.slice(t.toLowerCase().indexOf(timeOnly[1].toLowerCase()) + timeOnly[1].length).replace(/^[\s,;.\-—]+/, '').trim()) console.log('[order] text after the time is a zone / date, not a driver note: ' + JSON.stringify(t).slice(0, 60));
       }
       state.orderStep = 'details';
       saveFlowState();
@@ -7861,8 +7890,12 @@ app.post('/chat', async (req, res) => {
       state.qtySuggest = null;
       const q = parseInt(message.match(/\d{1,3}/)[0]);
       const nm = state.pendingQtyFor; state.pendingQtyFor = null;
-      try { const it = JSON.parse(state.lastLineItems || '[]'); const nk = s => String(s||'').toLowerCase().replace(/[^a-z0-9]/g,''); const row = it.find(x => nk(x.name).indexOf(nk(nm).slice(0,12)) >= 0); if (row) { row.qty = q; row.quantity = q; row.qty_confirmed = true; state.lastLineItems = JSON.stringify(it); } } catch (e) {}
+      let qtySet = false;
+      try { const it = JSON.parse(state.lastLineItems || '[]'); const nk = s => String(s||'').toLowerCase().replace(/[^a-z0-9]/g,''); const row = it.find(x => nk(x.name).indexOf(nk(nm).slice(0,12)) >= 0); if (row) { row.qty = q; row.quantity = q; row.qty_confirmed = true; state.lastLineItems = JSON.stringify(it); qtySet = true; } } catch (e) {}
+      state.lastDetectedQty = null;   // an older message's count never overrides this answer at checkout (Nov 30)
       saveFlowState();
+      if (qtySet) { try { if (email) saveBasket(email, state.lastLineItems, '', format || 'slack').catch(() => {}); } catch (e) {} }
+      console.log('[qty] ' + nm + ' set to ' + q + (qtySet ? '' : ' — NOT set: no cart line matches'));
       const reply = 'Got it — ' + q + 'x ' + nm + ' in your order. Would you like to see the estimated full price, place the order, generate a PDF proposal, or make any changes?';
       return res.json({ text: reply, response: reply });
     }

@@ -1,0 +1,55 @@
+name: slack-nov30-qty-zone-standin
+# Nov 30 (DC on Slack, 11 Madison Ave): "need 1 bottle of rufino prosecco" at the address question was geocoded ("I couldn't
+# find that address") and lost; a pasted option line ("*Ruffino Prosecco* — 750 mL — $14.96") listed both Ruffinos again;
+# "2" said "2x Ruffino Prosecco" but the order went out for 1 (the earlier message's "1 bottle" won at checkout); "no" came
+# back with an empty body. Same day (1076 Madison Ave): "I want Nicolas Idiart Sancerre" (not carried) ADDED Marie du Lac
+# Sancerre, and the list reply said "I haven't done these yet: • 15 x Nicolas Idiart Sancerre 750ML • want to order".
+# Plain channel (the same /chat path as Slack, WhatsApp, email and rachel_chat).
+format: plain
+fresh: true
+tags: [order]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "need 1 bottle of rufino prosecco"
+    expect:
+      not_matches: "(?i)couldn'?t find that address"
+      matches: "(?i)address"
+  - send: "11 Madison Ave, New York, NY 10010"
+    expect:
+      matches: "(?i)prosecco"
+  - send: "do you have a ruffino prosecco"
+    expect:
+      matches: "(?i)Ruffino Prosecco"
+  - send: "*Ruffino Prosecco* — 750 mL — $14.96"
+    expect:
+      matches: "(?i)how many"
+      not_matches: "(?i)which one would you like"
+  - send: "2"
+    expect:
+      matches: "(?i)2x Ruffino Prosecco"
+  - send: "no"
+    expect:
+      matches: "^\\S"
+  - send: "create the order"
+  - send: "QA Tester 9175550100"
+  - send: "same"
+  - send: "tomorrow at 4 pm ET"
+    expect:
+      matches: "(?i)delivery instructions"
+  - send: "none"
+  - send: "no tip"
+    expect:
+      matches: "(?i)Ruffino Prosecco[^\\n]*x2"
+      not_matches: "(?i)Delivery instructions:\\s*(?:e[sd]?t|et)\\b"
+  - send: reset
+  - send: "yes"
+  - send: "1076 Madison Ave, New York, NY 10028"
+  - send: "15 x Nicolas Idiart Sancerre 750ML\n12 x Château Lamour Saint-Émilion Grand Cru Bordeaux 750ML\nwant to order"
+    expect:
+      not_matches: "(?i)haven'?t done"
+  - send: "I want Nicolas Idiart Sancerre"
+    expect:
+      matches: "(?i)couldn'?t find Nicolas Idiart"
+      not_matches: "(?i)^Added"
+      log_contains: ["[add-item] NOT FOUND"]

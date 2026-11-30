@@ -128,7 +128,7 @@ const PLAIN_WORDS = new Set(['regular', 'normal', 'plain', 'standard', 'usual', 
 // Apostrophes never split a word here: "Hendricks" (typed) = "Hendrick's" / "Hendrick’s" (listed). Nov 18: "Use the
 // Hendricks" fit 0 of the 3 listed gins (the list had Hendrick's Gin 1 L) and every Hendrick's size was listed instead.
 const keyWords = x => normP(x).replace(/[’'`]/g, '').split(/[^a-z0-9]+/).filter(w => w.length >= 3);
-function matchListedByName(ref, replies) {
+function matchListedByName(ref, replies, message) {
   const all = keyWords(ref);
   const plain = all.some(w => PLAIN_WORDS.has(w));
   const rw = all.filter(w => !REF_FILLER.has(w) && !PLAIN_WORDS.has(w) && !/^\d+$/.test(w));
@@ -143,6 +143,23 @@ function matchListedByName(ref, replies) {
       const least = Math.min(...matches.map(extra));
       const fewest = matches.filter(o => extra(o) === least);
       if (fewest.length < matches.length) { console.log('[multipick] "' + all.filter(w => PLAIN_WORDS.has(w)).join(' ') + '" = the listed option with no extra words: ' + fewest.map(o => o.name).join(' | ')); matches = fewest; }
+    }
+    // A pasted option line ("*Ruffino Prosecco* — 750 mL — $14.96") names ONE option: its price picks it, else the listed
+    // name with no extra words (Nov 30, DC on Slack: it matched both "Ruffino Prosecco" and "Ruffino Prosecco Rosé" and
+    // Rachel listed the two again).
+    if (matches.length > 1 && message) {
+      const pm = String(message).match(/\$\s*(\d[\d,]*(?:\.\d{1,2})?)/);
+      if (pm) {
+        const want = parseFloat(pm[1].replace(/,/g, ''));
+        const byPrice = matches.filter(o => Math.abs(parseFloat(String(o.price).replace(/[^0-9.]/g, '')) - want) < 0.005);
+        if (byPrice.length && byPrice.length < matches.length) { console.log('[multipick] pasted price $' + want.toFixed(2) + ' = ' + byPrice.map(o => o.name).join(' | ')); matches = byPrice; }
+      }
+      if (matches.length > 1 && /\s[—–-]\s/.test(String(message))) {
+        const SIZE = /^(?:\d+(?:ml|l|oz)?|ml|oz)$/;
+        const extra = o => keyWords(o.name).filter(x => !SIZE.test(x) && !rw.some(w => x === w || x.startsWith(w))).length;
+        const exact = matches.filter(o => extra(o) === 0);
+        if (exact.length === 1) { console.log('[multipick] pasted option line = the listed name with no extra words: ' + exact[0].name); matches = exact; }
+      }
     }
     return { matches, listSize: opts.length };
   }
