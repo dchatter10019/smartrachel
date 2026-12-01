@@ -1,0 +1,45 @@
+name: saved-basket-hyphen-order-note
+# Nov 30 (DC on Slack, Equinix, Bellevue 98004): loading the saved basket said "Kendall-Jackson Vintner's Reserve Chardonnay
+# 2024 750ML — out of stock right now" while it was on the shelf (product_query searched the hyphenated name, the catalog
+# returned only the KJ Cabernet and the relevance filter dropped it; no unhyphenated retry). After a proposal, the "Order
+# placed!" reply ended "The proposal PDF I sent earlier doesn't include this change" (placing the order empties the cart).
+# Plain channel (the same /chat path as Slack, WhatsApp, email and rachel_chat).
+format: plain
+fresh: true
+tags: [basket, order]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "10900 NE 8th St, STE 525, Bellevue, WA 98004"
+  - send: "3 x Kendall-Jackson Vintner's Reserve Chardonnay 2024 750ML\n2 x Oyster Bay Sauvignon Blanc 750ML"
+    expect:
+      matches: "(?i)3x Kendall-Jackson Vintner"
+  - send: "save this basket as QA KJ Bellevue"
+    expect:
+      contains: ["Saved your basket as"]
+  - send: "start a new order"
+  - send: "yes"
+  - send: "load QA KJ Bellevue"
+    expect:
+      matches: "(?i)3x Kendall-Jackson Vintner"
+      not_matches: "(?i)Kendall-Jackson[^\\n]*out of stock"
+      log_not_contains: ["Kendall-Jackson Vintner's Reserve Chardonnay 2024 750ML NOT carried"]
+  - send: "create a proposal"
+  - send: "QA Equinix"
+  - send: "Dec 9th"
+    expect:
+      matches: "(?i)proposal is ready"
+  - send: "place the order"
+  - send: "QA Tester 9175550100"
+  - send: "same"
+  - send: "tomorrow at 3 pm PT"
+    expect:
+      matches: "(?i)delivery instructions"
+  - send: "none"
+  - send: "no tip"
+    expect:
+      matches: "(?i)place this order"
+  - send: "yes"
+    expect:
+      matches: "(?i)placed|confirmed|payment"
+      not_matches: "(?i)doesn'?t include this change"

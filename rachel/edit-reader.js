@@ -25,6 +25,7 @@ const SYSTEM = `You read ONE message a customer sent to a beverage-ordering assi
 You get: Rachel's last message, the basket as numbered lines (L1, L2, ...), and products Rachel just showed or offered (P1, P2, ...). Report ONLY changes the customer asks for or agrees to, pointing at those numbers:
 - remove {line}: take a basket line out ("take out the cloudy bay", "drop the Stella", "we don't need the rosé").
 - set_qty {line, qty}: change how many of a line — also a line the customer lists under "remove" but with a new count ("remove the following: - Whitehaven (I only need 2 bottles)" -> set_qty Whitehaven 2, NOT remove) ("make the Tito's 6", "only 2 cases of Stella" when Stella is 1 case a line -> qty 2). qty is the number of basket units of that line (cases/packs for a pack line; bottles otherwise), as the customer states it.
+  An ANSWER to Rachel's own question "How many <X> would you like?" is the TOTAL for that line, even when worded "add 3 of them" / "add 3" / "I'll take 3" -> set_qty X 3 (Nov 30: "add 3 of them" made 1 -> 4); only "more" / "another" / "extra" adds on top.
   A count added ON TOP of a line ("another 167 bottles", "167 more", "plus 20 for the welcome drink") is set_qty to the new TOTAL: the line's count (or the new base count the same message sets) + the extra ("puts another 167 bottles on the order ... reduce the Prosecco from 50 to 30" -> set_qty Prosecco 197).
 - units {line, qty}: the customer counts SINGLE bottles/cans of a PACK line ("we need 24 bottles not 4 cases" on "4x Goose Island IPA 12 x 12 OZ") -> units {line, qty: 24}. Copy their count; never convert it to packs yourself.
 - replace {line, product, qty?}: swap a basket line for a shown product. qty only when the customer states a new count; otherwise omit it (the line keeps its quantity).
@@ -152,7 +153,16 @@ function lineNamed(message, line) {
 }
 
 // The model's ops checked against the basket and the shown products. -> { ok, ops: [{op, index, item, product, qty}], why }
-function validate(reading, basket, message) {
+// Rachel's last reply asked "How many [bottles of] <line> would you like?" -> that basket line's index, else -1.
+function askedQtyLine(lastReply, basket) {
+  const m = String(lastReply || '').match(/how many\s+(?:bottles?|cans?|packs?|cases?|units?)?\s*(?:of\s+)?(?:the\s+)?(.+?)\s+would you like(?: in total)?\s*\?\s*$/i);
+  if (!m) return -1;
+  const nz = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const want = nz(m[1].replace(/[*_]/g, ''));
+  return (basket || []).findIndex(b => nz(b.name) && (nz(b.name) === want || want.indexOf(nz(b.name)) === 0 || nz(b.name).indexOf(want) === 0));
+}
+
+function validate(reading, basket, message, ctx) {
   if (!reading) return { ok: false, why: 'no reading' };
   const ops = [], used = new Set(), shown = reading.shown || [];
   const nz = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -224,6 +234,13 @@ function validate(reading, basket, message) {
     if (kind === 'set_qty' && message && !/\d/.test(message) && !/\b(?:another|more|extra|less|fewer|double|twice|half|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozen|twenty|thirty|forty|fifty)\b/i.test(message)) {
       console.log('[edit-reader] set_qty L' + o.line + ' to ' + qty + ' NOT applied - no count in the message'); continue;
     }
+    // The answer to "How many X would you like?" is X's total, never added to the 1 put in while asking (Nov 30, DC on Slack:
+    // "add 3 of them" -> Kendall-Jackson 1 -> 4, then "not 4 but 3").
+    if (kind === 'set_qty' && index >= 0 && ctx && askedQtyLine(ctx.lastReply, basket) === index && !/\b(?:more|another|extra|additional|on top)\b/i.test(message || '')) {
+      const nums = (String(message || '').match(/\b\d{1,4}\b/g) || []).map(Number);
+      const cur = parseInt(basket[index].qty || basket[index].quantity || 0, 10) || 0;
+      if (nums.length === 1 && qty === cur + nums[0] && nums[0] !== qty) { console.log('[edit-reader] set_qty L' + o.line + ' ' + qty + ' -> ' + nums[0] + ' — the answer to "How many ' + (basket[index].name || '') + '?" is the total, not ' + cur + ' + ' + nums[0]); qty = nums[0]; }
+    }
     if (kind === 'set_qty' && index >= 0 && qty === parseInt(basket[index].qty || basket[index].quantity || 0, 10)) { console.log('[edit-reader] set_qty L' + o.line + ' to ' + qty + ' skipped — already ' + qty); continue; }
     ops.push({ op: kind, index, item: index >= 0 ? basket[index] : null, product, qty });
   }
@@ -251,4 +268,4 @@ function disagreement(ops, rv) {
   return diffs;
 }
 
-module.exports = { read, wants, validate, wantsReplaced, regexView, disagreement, shownFor, prompt, SYSTEM };
+module.exports = { askedQtyLine, read, wants, validate, wantsReplaced, regexView, disagreement, shownFor, prompt, SYSTEM };

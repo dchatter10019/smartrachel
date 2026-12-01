@@ -112,7 +112,12 @@ const qtyOf = li => Number(li.qty || li.quantity || 1) || 1;
 const totalOf = items => Math.round((items || []).reduce((a, li) => a + qtyOf(li) * (parseFloat(li.price) || 0), 0) * 100) / 100;
 
 // -> { entry, replaced: bool }
+// Bullet / markdown marks around a client are never kept (Nov 30: "WAT-Compass-Dec-17" was saved Nov 25 with client
+// "* Compass Group", and every load printed "Client: * Compass Group").
+function cleanClient(c) { return String(c || '').replace(/^[\s*•·_~`:\-–—]+|[\s*_~`]+$/g, '').trim(); }
+
 function save(email, name, items, extra = {}) {
+  if (extra && typeof extra.client === 'string') extra = Object.assign({}, extra, { client: cleanClient(extra.client) });
   const k = keyOf(email);
   if (!k) throw new Error('no customer email');
   const all = readAll(), arr = all[k] || (all[k] = []);
@@ -175,4 +180,4 @@ function choiceAnswer(message, email) {
 }
 function namesText(email) { return list(email).map(b => '"' + b.name + '"').join(', '); }
 
-module.exports = { choiceText, choiceAnswer, parse, nameAnswer, unwrap, claimsSaved, cleanName, list, find, save, remove, listText, namesText, lineText, totalOf, fmtDate, money, FILE };
+module.exports = { cleanClient, choiceText, choiceAnswer, parse, nameAnswer, unwrap, claimsSaved, cleanName, list, find, save, remove, listText, namesText, lineText, totalOf, fmtDate, money, FILE };

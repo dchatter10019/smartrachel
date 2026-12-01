@@ -795,6 +795,17 @@ async function applyBasketSubstitute(sessionKey, email, originalItem, replacemen
         // A plain add with the customer's count (edit reader "add {product, qty}", a stock pick): that count. Nov 21 (DC, Slack,
         // Bellevue): "Add 3 bottles of La Crema Sonoma Coast Pinot Noir" went in at 1x — opts.qty was read only with an original.
         if (!originalItem && opts && Number(opts.qty) > 0) { qtyToUse = Number(opts.qty); qtyKnown = true; console.log('[confirm-substitute] no original — the count given (' + qtyToUse + ') goes to ' + replacementName); }
+        // The SAME product as a line taken out / left out earlier (30 min, removed-lines.js): its quantity. Nov 30 (DC, Slack):
+        // the saved basket's 3x Kendall-Jackson Chardonnay was left out as out of stock; picking that same wine went in at 1x
+        // with "How many bottles?".
+        if (!originalItem && !(opts && Number(opts.qty) > 0) && oneOfIdx < 0) {
+          const nzR = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const same = REMOVED.lookup(state, replacementName);
+          if (same && (nzR(same.name) === nzR(replacementName) || nzR(same.name).indexOf(nzR(replacementName)) === 0 || nzR(replacementName).indexOf(nzR(same.name)) === 0) && !items.some(it => nzR(it.name) === nzR(replacementName))) {
+            qtyToUse = same.qty; qtyKnown = true;
+            console.log('[confirm-substitute] ' + replacementName + ' is the line left out / removed earlier (' + same.qty + 'x ' + same.name + ') — back at ' + same.qty);
+          }
+        }
         let removedLine = false;   // the original was a basket line of its own (taken out here)
         if (originalItem) {
           const removeIdx = basketLineFor(items, originalItem);
@@ -1736,6 +1747,11 @@ async function callRachel({ sessionKey, message, context, format, gbrainContext,
   if (stateForEmail.originalRequest) channelNote += '\n\n## THE CUSTOMER\'S ORIGINAL REQUEST (verbatim — the quantities and items they first asked for; use it when they refer to "my original/initial request")\n' + stateForEmail.originalRequest;
   // "my original/initial request": the line-by-line comparison is computed in code (original-compare.js) and given
   // as fact; the LLM explains it and offers the fixes, it does not work it out (Oct 2, DC's Goody thread).
+  if (stateForEmail.recheckSearch) {
+    channelNote += '\n\n## SEARCH AGAIN NOW\nThe customer asked you to check again for the request below — the catalog changes (products are added and restocked). Call product_query for it again this turn and answer from that new result only. Never say you already searched, never call an earlier result "confirmed", and never guess why a result changed.';
+    console.log('[recheck] model told to search again');
+    delete stateForEmail.recheckSearch;
+  }
   if (stateForEmail.codeDoneThisTurn && stateForEmail.codeDoneThisTurn.length) {
     channelNote += '\n\n## ALREADY DONE IN CODE THIS TURN (the basket already has these; the customer is told above your reply — do not redo, re-offer, re-ask or call a tool for them; answer only the customer\'s other notes)\n' + stateForEmail.codeDoneThisTurn.map(d => '- ' + d).join('\n');
     stateForEmail.codeDoneForCheck = stateForEmail.codeDoneThisTurn.slice();   // the not-done check reads it after the reply (instructions.js)
@@ -3594,6 +3610,18 @@ app.post('/chat', async (req, res) => {
       return res.json({ text: addrQ, response: addrQ });
     }
 
+    // ── CHECK AGAIN (Nov 30, DC on Slack): "do you have Kin Euphorics" -> not carried; DC added it to the catalog (OpenClaw,
+    // 20:36 UTC); "check again" at 20:41 got "I've already searched twice and the result is the same" with NO search. A
+    // "check again / search again / it's in stock / it just got added" within 30 min of a not-found search runs that
+    // request again (the catalog changes) and the model is told to search, never to refuse.
+    if (state.step === 'ready' && !state.orderStep && state.notFoundAsk && state.notFoundAsk.message && Date.now() - state.notFoundAsk.at < 30 * 60e3 &&
+        require('./recheck.js').isRecheck(message)) {
+      const nfR = state.notFoundAsk;
+      console.log('[recheck] ' + JSON.stringify(message) + ' — searching again for the earlier not-found request: ' + JSON.stringify(nfR.message).slice(0, 120));
+      state.recheckSearch = nfR.message;
+      message = nfR.message; msgLower = message.toLowerCase().trim().replace(/\*/g, '').replace(/_/g, '');
+    }
+
     // ── SAVED BASKETS (saved-baskets.js; DC, Nov 20: "save a basket and name it and later retrieve it ... list the basket
     // and date it was created"). In code, every /chat channel, before the classifier / edit reader / LLM. Kept per customer
     // email (all their channels). Load = the cart again, each line re-checked at the store serving this address.
@@ -3693,7 +3721,7 @@ app.post('/chat', async (req, res) => {
               const hit = rows.find(r => li.product_id && r.product_id === li.product_id) || rows.find(r => li.upc && r.upc && String(r.upc) === String(li.upc)) ||
                 rows.find(r => nzS(r.name) === nzS(li.name) && (!li.size || !r.size || nzS(r.size) === nzS(li.size)));
               const askedQ = SB.qtyOf ? SB.qtyOf(li) : (Number(li.qty || li.quantity) || 1);
-              if (!hit) { gone.push(li.name); short.push({ li, asked: askedQ, available: 0 }); console.log('[saved-basket] load "' + e.name + '": ' + li.name + ' NOT carried / out of stock at the store for ' + state.zip + ' — left out'); continue; }
+              if (!hit) { gone.push(li.name); short.push({ li, asked: askedQ, available: 0 }); REMOVED.record(state, [{ name: li.name, qty: askedQ }]); state.notFoundAsk = { message: 'Do you have ' + gone.join(' and ') + '?', at: Date.now() }; console.log('[saved-basket] load "' + e.name + '": ' + li.name + ' NOT carried / out of stock at the store for ' + state.zip + ' — left out'); continue; }
               const was = parseFloat(li.price) || 0, now = parseFloat(hit.price) || 0;
               if (now > 0 && Math.abs(now - was) >= 0.005) { changes.push(li.name + ': ' + SB.money(was) + ' → ' + SB.money(now)); li.price = now; }
               Object.assign(li, { product_id: hit.product_id || li.product_id, upc: hit.upc || li.upc, establishmentId: hit.establishmentId || li.establishmentId, url: hit.url || li.url });
@@ -3743,7 +3771,7 @@ app.post('/chat', async (req, res) => {
           }
           if (before || state.orderStep || state.proposalStep || state.lastProposalUrl) clearCart(state, email, format, 'saved basket "' + e.name + '" loaded');
           state.lastLineItems = JSON.stringify(kept); state.pendingSubstitutes = []; state.pendingAddOffer = null; state.pendingQtyFor = null; state.lastCta = null;
-          if (e.client) state.savedClientName = e.client;
+          if (e.client) state.savedClientName = SB.cleanClient(e.client);
           if (e.fees) { state.proposalOpts = Object.assign({}, e.fees); state.eventParams = Object.assign({}, state.eventParams || {}, { proposalOpts: state.proposalOpts }); }
           if (e.tax_exempt) state.taxExempt = true;
           saveFlowState();
@@ -4622,7 +4650,7 @@ app.post('/chat', async (req, res) => {
       const ctxR = erCtx();
       const rd = ctxR.basket.length ? await ER.read(message, ctxR).catch(() => null) : null;
       if (rd) { try { rd.onHandModel = (((await FR.factsFor(message, { qa: isQA }).catch(() => null)) || {}).on_hand) || null; } catch (e) {} }
-      const v = rd ? ER.validate(rd, ctxR.basket, message) : null;
+      const v = rd ? ER.validate(rd, ctxR.basket, message, { lastReply: ctxR.lastReply }) : null;
       if (rd && !v.ok) console.log('[edit-reader] reading NOT used — ' + v.why + ' — the code\'s readers decide');
       // "They already have 7 cases of White Claw + 15 cases of Yuengling, so remove these" (Nov 25, DC on Slack): the removals of
       // lines they did NOT name were refused (on-hand.js removalAllowed). Said in code — the model claimed "both beers removed".
@@ -4796,7 +4824,7 @@ app.post('/chat', async (req, res) => {
         if (!rest.length) {
           const listR = nItems >= 2 ? basketAfterChange(state) : (nItems === 1 ? '\n\nYour order now: ' + (itR[0].qty || 1) + 'x ' + itR[0].name + ' — ' + usd(itR[0].price) + ' ea' : '\n\nYour cart is empty now.');
           if (askQtyR) state.pendingQtyFor = askQtyR;
-          const close = askQtyR ? 'How many bottles of ' + askQtyR + ' would you like?' : nItems ? (pdfR ? 'Reply with any other changes, or say "place the order" when you\'re ready.' : 'Would you like to see the estimated full price, place the order, generate a PDF proposal, or make any changes?') : 'What would you like to order?';
+          const close = askQtyR ? 'How many ' + (/\b(?:\d+\s*-?\s*packs?|pack|pk|variety|\d+\s*x\s*\d+)\b/i.test(askQtyR) ? 'packs' : 'bottles') + ' of ' + askQtyR + ' would you like?' : nItems ? (pdfR ? 'Reply with any other changes, or say "place the order" when you\'re ready.' : 'Would you like to see the estimated full price, place the order, generate a PDF proposal, or make any changes?') : 'What would you like to order?';
           const rE = doneLine + failLine + listR + pdfR + '\n\n' + close;
           console.log('[edit-reader] answered in code (' + done.length + ' change(s)' + (pdfR ? ', PDF' : '') + ')');
           return res.json({ text: rE, response: rE });
@@ -5319,7 +5347,7 @@ app.post('/chat', async (req, res) => {
             // in after the Foodie For All PDF was sent; nothing said the PDF still had the Remy Martin.
             // Changed = the basket's signature differs from the turn's start (every path: tool, pick-list, arrow-swap, add-item).
             const chgP = !!(evL && evL.basket0 && events.basketOf(st).sig !== evL.basket0.sig);
-            if (st.lastProposalUrl && chgP && !(evL.actions || []).includes('generated_proposal') && !/proposal/i.test(t)) {
+            if (st.lastProposalUrl && chgP && !(evL.actions || []).includes('generated_proposal') && !(evL.actions || []).includes('placed_order') && turn.kind !== 'order_placed' && !/proposal/i.test(t)) {   // placing the order empties the cart — not a change to the PDF (Nov 30)
               t = t.trimEnd() + '\n\nThe proposal PDF I sent earlier doesn\'t include this change — say "send the proposal" for an updated one.';
               console.log('[reply] basket changed after a proposal was sent — told the customer the PDF is out of date (' + String(st.lastProposalUrl).split('/').pop() + ')');
             }
@@ -7673,7 +7701,7 @@ app.post('/chat', async (req, res) => {
             console.log('[proposal] generated in code from the basket for ' + JSON.stringify(pd.client_name) + ' (' + existingItemsForProposal.length + ' lines, event ' + (pd.event_date || 'none') + '): ' + rP.download_url);
             const link = format === 'slack' ? '<' + rP.download_url + '|Download proposal>' : 'Download proposal: ' + rP.download_url;
             const preP = state.proposalPrefix || ''; if (preP) { state.proposalPrefix = ''; saveFlowState(); }
-            const sumP = (preP ? preP + '\n\n' : '') + 'Your proposal is ready!\n\n' + (format === 'slack' ? '*Client:* ' : 'Client: ') + (pd.client_name || '—') + '\n' + (format === 'slack' ? '*Event Date:* ' : 'Event date: ') + (pd.event_date || '—') + '\n\n' +
+            const sumP = (preP ? preP + '\n\n' : '') + 'Your proposal is ready!\n\n' + (format === 'slack' ? '*Client:* ' : 'Client: ') + (require('./saved-baskets.js').cleanClient(pd.client_name) || '—') + '\n' + (format === 'slack' ? '*Event Date:* ' : 'Event date: ') + (pd.event_date || '—') + '\n\n' +
               existingItemsForProposal.map(li => { const q = li.qty || li.quantity || 1, pr = parseFloat(li.price) || 0; return q + 'x ' + String(li.name || li.label || '').replace(/ \*$/, '') + ' — $' + pr.toFixed(2) + ' ea = $' + (q * pr).toFixed(2); }).join('\n') +
               '\n\nProduct total: $' + total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' (tax, service, tip and delivery are itemized in the PDF)' +
               (altOpts.length ? '\n\n' + PO.describe(altOpts) + ' The total is for the items above; each option shows how it changes it.'
@@ -7738,7 +7766,7 @@ app.post('/chat', async (req, res) => {
 
         summary = format === 'slack'
           ? 'Your proposal is ready!\n\n' +
-            '*Client:* ' + pd.client_name + '\n' +
+            '*Client:* ' + require('./saved-baskets.js').cleanClient(pd.client_name) + '\n' +
             '*Event Date:* ' + pd.event_date + '\n\n' +
             productName + ' x' + qty + ' — $' + unitPrice.toFixed(2) + ' ea = $' + productTotal.toFixed(2) + '\n\n' +
             'Product total: $' + productTotal.toFixed(2) + '\n' +

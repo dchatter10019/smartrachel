@@ -1444,6 +1444,22 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   count, else the pattern's guess is undone ([qty] remembered count / NOT remembered; FR.gap order_quantity). Adds the
   order-reader call (~$0.004) to the checkout time answer. Scenario 205, qa/unit/slack-nov30.test.js.
 
+- Nov 30 evening Slack review (DC: Equinix saved basket, Bellevue 98004 -> order BEVVI-AI-INFO-20261130-210100; Kin Euphorics;
+  Compass proposal), every /chat channel + the connector's search. (1) product_query matched a hyphenated name literally ("Kendall-
+  Jackson Vintner's Reserve Chardonnay 2024 750ML" -> only the KJ Cabernet, dropped by relevance -> NOT FOUND): the saved-basket
+  load said "out of stock" and "its in stock .. check again" said "confirmed not carried"; now a NOT FOUND hyphenated query is
+  retried unhyphenated ([product_query] hyphen retry; buildPackage doSearch already did). (2) "check again / search again / it's
+  in stock / it just got added" within 30 min of a not-found search re-runs that request and the model is told to search
+  (rachel/recheck.js, server.js CHECK AGAIN, [recheck]; "check again" had got "I've already searched twice" with no search, the
+  product added minutes before); a saved-basket line left out sets that request too. prompt.md: never "confirmed", never guess
+  why a later search differs. (3) A saved line left out is recorded in removed-lines.js (30 min); a pick of that same product
+  takes its qty ([confirm-substitute] ... is the line left out / removed earlier; was 1x + "How many bottles?"). (4) The answer
+  to "How many X would you like?" worded "add 3 of them" is X's TOTAL (edit-reader.js askedQtyLine in validate + prompt; was
+  1 -> 4). (5) The "PDF doesn't include this change" note is never added to an order-placed reply (placing empties the cart).
+  (6) A saved basket's client is cleaned on save / load and in the proposal-ready reply (saved-baskets.js cleanClient; "Client:
+  * Compass Group" from a Nov 25 save). (7) The edit-reader "How many" close says "packs" for a pack product. Scenario 206,
+  qa/unit/slack-nov30-evening.test.js.
+
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days
   so PDFs sent before Oct 15 still open (ask DC first; nginx).

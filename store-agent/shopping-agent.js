@@ -549,7 +549,7 @@ async function executeTool(name, input) {
         raw = await searchWithFallbacks(loc.kitchen, loc.client, fallbacks[fi], q.limit || 5);
       }
       // Sort: 1) Price tier (closest to target) 2) Preferred/sponsored 3) Swap history
-      const sorted = raw
+      let sorted = raw
         .filter(function(p) { const price = p.salePrice || p.price || 0; return price >= priceRange.min && price <= priceRange.max && price > 0; })
         .sort(function(a, b) {
           // 1) Price — higher price first (premium preference)
@@ -565,7 +565,7 @@ async function executeTool(name, input) {
         });
       // A brand's core expressions (the row is the query plus at most Blanco/Silver/Reposado/...)
       // come before its specialty bottles; price order is kept within each group.
-      const coreRank = coreFirst(searchName, sorted);
+      let coreRank = coreFirst(searchName, sorted);
       // Relevance before price (search-match.js, shared with rachel.js): the catalog returns loose word matches, and a
       // price-only order put them first — on the connector "Green Chartreuse" came back as Johnnie Walker Green, "Rioja"
       // as an Argentine Malbec blend (DC, Oct 6). Results that don't carry the query's producer words are dropped; none
@@ -574,7 +574,7 @@ async function executeTool(name, input) {
       // customer's words. Only for the main search's rows (a fallback_terms search is still judged by searchName).
       const matchName = (raw === mainRaw && raw.searchedAs) || searchName;
       if (matchName !== searchName) console.log('[product_query] relevance judged on the searched text ' + JSON.stringify(matchName) + ' (typed ' + JSON.stringify(searchName) + ')');
-      const rm = require(RACHEL_DIR + '/search-match.js').rankByMatch(matchName, coreRank);
+      let rm = require(RACHEL_DIR + '/search-match.js').rankByMatch(matchName, coreRank);
       // A MIXER asked for by name (mixers.js: Coke, OJ, tonic...) with no spirit in the query is never answered with an
       // alcoholic product that carries its word — Oct 8 (connector): "Coca-Cola" -> "Jack Daniel's & Coca-Cola" as found.
       try {
@@ -585,6 +585,20 @@ async function executeTool(name, input) {
         }
       } catch (e) { console.log('[product_query] mixer check error: ' + e.message); }
       if (rm.unrelated && rm.unrelated.length) console.log('[product_query] ' + JSON.stringify(searchName) + ' — dropped ' + rm.unrelated.length + ' result(s) without "' + rm.key.join(' ') + '": ' + rm.unrelated.slice(0, 5).map(p => p.name).join(' | '));
+      // A hyphenated name ("Kendall-Jackson Vintner's Reserve Chardonnay 2024 750ML") is matched literally by the catalog:
+      // it returned only the Kendall-Jackson Cabernet (a loose match) and the relevance filter dropped it -> "not carried"
+      // while the Chardonnay was on the shelf (Nov 30, DC on Slack: a saved-basket load and "its in stock .. check again" both
+      // said out of stock; buildPackage's doSearch already retried unhyphenated). Retry once without the hyphen.
+      if (!rm.found && /[A-Za-z]-[A-Za-z]/.test(searchName)) {
+        const unhy = searchName.replace(/([A-Za-z])-([A-Za-z])/g, '$1 $2');
+        const raw2 = await searchWithFallbacks(loc.kitchen, loc.client, unhy, Math.max(q.limit || 5, 12), priceRange.min || undefined, qMax || undefined);
+        const sorted2 = raw2.filter(function(p) { const price = p.salePrice || p.price || 0; return price >= priceRange.min && price <= priceRange.max && price > 0; })
+          .sort(function(a, b) { return (b.salePrice || b.price || 0) - (a.salePrice || a.price || 0); });
+        const core2 = coreFirst(searchName, sorted2);
+        const rm2 = require(RACHEL_DIR + '/search-match.js').rankByMatch(searchName, core2);
+        console.log('[product_query] hyphen retry ' + JSON.stringify(searchName) + ' -> ' + JSON.stringify(unhy) + ': ' + raw2.length + ' row(s), ' + (rm2.found ? 'FOUND ' + rm2.products.slice(0, 3).map(p => p.name).join(' | ') : 'still not found'));
+        if (rm2.found) { raw = raw2; sorted = sorted2; coreRank = core2; rm = rm2; }
+      }
       if (!rm.found && coreRank.length) {
         console.log('[product_query] NOT FOUND ' + JSON.stringify(searchName) + ' — no result carries "' + rm.key.join(' ') + '"');
         results.push({ query: q.name, found: false, products: [], note: 'Not carried at this store. Say only that it is not available here — no comment on the search or its results.' });
