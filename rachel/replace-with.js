@@ -5,6 +5,7 @@
 
 const fold = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/['’]/g, '');
 const GENERIC = /^(the|a|an|some|wine|wines|bottle|bottles|btl|btls|of|ml|oz|instead|please|one|it)$/;
+const PRONOUN = /^(them|those|these|that|this|ones|same|more|each|both|all|em)$/;
 const wordsOf = s => fold(s).split(/[^a-z0-9]+/).filter(w => w.length >= 2 && !GENERIC.test(w) && !/^\d+(?:ml|l|oz)?$/.test(w));
 
 // The product text after "replace it/that/X with ..." (also "swap it (out) for", "switch it to"), when the replaced thing is
@@ -54,7 +55,10 @@ function addsIn(message) {
   for (const x of m.matchAll(/\badd\s+(\d{1,4})\s*(?:x\s+)?(?:(?:more\s+)?(?:bottles?|btls?|bts?)\s+)?(?:of\s+)?(?:the\s+)?([a-z][^.,;!?\n]{1,60}?)\s*(?=[.,;!?\n]|\band\b|\balso\b|\bplease\b|$)/gi)) {
     if (/^(?:cases?|packs?|cans?)\b/i.test(x[2])) continue;
     const want = x[2].replace(/\s+(?:to|on|in(?:to)?)\s+(?:the\s+)?(?:proposal|order|basket|cart|list)\b.*$/i, '').trim();
-    if (wordsOf(want).length) out.push({ qty: +x[1], want });
+    // "add 3 of them / those / that one" points at a line already shown or in the cart — never a product name (F-0336:
+    // "them" was searched and recorded as a reader gap). The edit reader's ops handle it.
+    if (wordsOf(want).every(w => PRONOUN.test(w))) { if (wordsOf(want).length) console.log('[edit-reader] add pattern "' + x[0].trim() + '" NOT read — "' + want + '" is a pronoun, not a product'); continue; }
+    out.push({ qty: +x[1], want });
   }
   return out;
 }

@@ -1,0 +1,22 @@
+name: fix-f-0336-add-pronoun-not-product
+# F-0336 (Nov 30, DC on Slack): "add 3 of them" — the code's add pattern (replace-with.js addsIn) read the PRONOUN "them"
+# as the product to add, searched the catalog for "them" and recorded "code MISSED adds" as a reader gap (the model rightly
+# read no named add: "them" points at a line already in the cart). A pronoun is never a product name.
+# Plain channel (the same /chat path as Slack, WhatsApp, email and rachel_chat).
+format: plain
+fresh: true
+tags: [order]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "11 Madison Ave, New York, NY 10010"
+  - send: "2 x Tito's Handmade Vodka 750ml\n1 x Ruffino Prosecco 750ml"
+    expect:
+      matches: "(?i)Ruffino"
+  - send: "add 3 of them"
+    expect:
+      log_not_contains: ["add \"them\"", "MISSED adds"]
+  # the fact reader answers in the background: its log line can land after the turn's reply
+  - send: "show my basket"
+    expect:
+      log_not_contains: ["MISSED adds"]
