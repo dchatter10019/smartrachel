@@ -1,0 +1,29 @@
+name: fix-f-0337-order-quantity-reader-gap
+# F-0337 (Nov 30, DC on Slack): the remembered order count logged false "reader gaps" every night:
+# "add one more bottle of X" (the count pattern needed "one bottle", "more" in between broke it), "add X — 8 OZ — $32.99"
+# (no count typed: the model's 1 is its default, the code is right to read none) and "change X to 100 bottles" (a quantity
+# change, not an add: the model reads no add, the pattern's 100 is undone — not a wording the code missed).
+# Plain channel (the same /chat path as Slack, WhatsApp, email and rachel_chat).
+format: plain
+fresh: true
+tags: [order]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "11 Madison Ave, New York, NY 10010"
+  - send: "I need 2 bottles of Ruffino Prosecco 750ml"
+    expect:
+      matches: "(?i)Ruffino"
+  - send: "add one more bottle of Ruffino Prosecco"
+    expect:
+      log_not_contains: ["on order_quantity", "MISSED order_quantity"]
+  - send: "add Tito's Handmade Vodka 750ml"
+    expect:
+      log_not_contains: ["MISSED order_quantity"]
+  - send: "change Ruffino Prosecco to 10 bottles"
+    expect:
+      log_not_contains: ["on order_quantity", "MISSED order_quantity"]
+  # the fact reader answers in the background: its log line can land after the turn's reply
+  - send: "show my basket"
+    expect:
+      log_not_contains: ["on order_quantity", "MISSED order_quantity"]

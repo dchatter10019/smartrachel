@@ -2953,8 +2953,9 @@ app.post('/chat', async (req, res) => {
       const wordToNumQ = { 'a': 1, 'an': 1, 'one': 1, 'two': 2, 'three': 3, 'four': 4, 'five': 5,
         'six': 6, 'seven': 7, 'eight': 8, 'nine': 9, 'ten': 10 };
       const prevQ = state.lastDetectedQty;
-      const digitMatchQ = message.match(/\b(\d+)\s*(bottle|bottles|case|cases|pack|packs)\b/i);
-      const wordMatchQ = digitMatchQ ? null : msgLower.match(/\b(a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s+bottle/);
+      // "one more bottle" / "2 extra bottles" (F-0337: "add one more bottle of X" was read by nothing)
+      const digitMatchQ = message.match(/\b(\d+)\s*(?:(?:more|extra|additional)\s+)?(bottle|bottles|case|cases|pack|packs)\b/i);
+      const wordMatchQ = digitMatchQ ? null : msgLower.match(/\b(a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:(?:more|extra|additional)\s+)?bottle/);
       const patQ = digitMatchQ ? parseInt(digitMatchQ[1]) : wordMatchQ ? wordToNumQ[wordMatchQ[1]] : null;
       if (patQ) state.lastDetectedQty = patQ;   // until the model's reading arrives
       // The MODEL's reading of this message decides (Nov 30, DC: "build it"): ONE product added with a count = that count;
@@ -2964,7 +2965,13 @@ app.post('/chat', async (req, res) => {
         if (!f) return;
         const a = Array.isArray(f.adds) ? f.adds : [];
         const mQ = a.length === 1 && Number(a[0].qty) > 0 ? Number(a[0].qty) : null;
-        if ((mQ || patQ) && mQ !== patQ) FR.gap('order_quantity', patQ ? (mQ ? 'disagree' : 'model_missed') : 'missed', patQ, mQ, frCtx);
+        // A reader gap only where the CODE could have read a count (F-0337): the model's 1 for an add with no count typed
+        // ("add X — 8 OZ — $32.99") is its default, and a count the model read as no single add (a quantity change "change X
+        // to 100 bottles", two products) is the model's decision — neither is wording the code missed. Logged, not recorded.
+        const typedCount = /\b\d+\b|\b(a|an|one|two|three|four|five|six|seven|eight|nine|ten|dozen)\b\s+(?:(?:more|extra|additional)\s+)?(bottle|case|pack|can)/i.test(String(message || '').replace(/\$\s*\d[\d,.]*|\b\d+(?:\.\d+)?\s*(?:oz|ml|l|liter|litre)\b/gi, ' '));
+        if (mQ && !patQ && mQ === 1 && !typedCount) console.log('[qty] not a reader gap — the model\'s count 1 is its default (no count typed)');
+        else if (patQ && !mQ) console.log('[qty] not a reader gap — the model read ' + (a.length ? a.length + ' products' : 'no single add') + ', the pattern ' + patQ);
+        else if ((mQ || patQ) && mQ !== patQ) FR.gap('order_quantity', patQ ? 'disagree' : 'missed', patQ, mQ, frCtx);
         if (mQ) { if (state.lastDetectedQty !== mQ) { state.lastDetectedQty = mQ; saveFlowState(); } console.log('[qty] remembered count ' + mQ + ' (the model read one product added: ' + JSON.stringify(a[0].product) + ')'); }
         else if (patQ && state.lastDetectedQty === patQ) { state.lastDetectedQty = prevQ; saveFlowState(); console.log('[qty] the pattern\'s count ' + patQ + ' NOT remembered — the model read ' + (a.length ? a.length + ' products' : 'no product added with a count')); }
       }).catch(() => {});
