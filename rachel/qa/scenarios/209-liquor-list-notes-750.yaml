@@ -1,0 +1,24 @@
+name: liquor-list-notes-750
+# Dec 1 (DC on Slack, Liquid Labs, 380 W 33rd St 10001): "Prosecco x 24 (anything decent and cheap works!)" went in as 1 x a
+# 6 x 187 mL pack (the bracketed note hid the count); "Four Roses Bourbon (standard) x 36" read "standard" as a product word ->
+# "no standard in stock" and the short line was split into Four Roses + Bulleit + Jefferson's; "use ruffino prosecco" then said
+# 24 bottles while the cart had 1. 750 mL is the default for wine and spirits (DC, Dec 1).
+tags: [list, stock]
+format: slack
+turns:
+  - send: reset
+  - send: "hi"
+    expect: {contains: ["21"]}
+  - send: "yes"
+    expect: {matches: "(?i)address"}
+  - send: "380 W 33rd St, New York, NY 10001"
+    expect: {matches: "(?i)delivering to"}
+  - send: "_*Liquor Order:*_\n• _Tito’s Vodka x 36_\n• _Four Roses Bourbon (standard) x 36_\n• _Prosecco x 24 (anything decent and cheap works!)_"
+    expect:
+      matches: "(?i)24x [^\\n]*Prosecco[^\\n]*750"
+      not_matches: "(?i)Bulleit|Jefferson|no standard|187 ML|didn't give quantities|haven't done|anything decent"
+      contains: ["36x Tito", "Four Roses"]
+  - send: "for prosecco use ruffino prosecco"
+    expect:
+      matches: "(?i)24x \\*?Ruffino Prosecco"
+      not_matches: "(?i)\\b1x \\*?Ruffino"

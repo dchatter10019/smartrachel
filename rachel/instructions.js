@@ -56,7 +56,10 @@ function splitInstructions(message) {
   const lastI = lines.length - 1;
   // the order's intro sentence ("We would like to submit a new beverage order for delivery on Tuesday, November 17.")
   const INTRO = /^(?:we|i)\s+(?:would like|want|'d like)\s+to\s+(?:submit|place|put in)\b[^0-9]*\border\b/i;
-  const kept = lines.filter((l, i) => !FWD.test(l) && !INTRO.test(l) && !(i === lastI && /^[A-Z][a-z]{1,20}[.!]?$/.test(l))
+  // A short label line ending in ":" ("_Liquor Order:_", "Wine:", "Beer:") is a section heading, never a task (Dec 1, DC on Slack:
+  // "I haven't done this one yet: • _Liquor Order:_").
+  const LABEL = /^[\s_*~`]*[A-Za-z][A-Za-z0-9 &'’\/-]{0,40}:[\s_*~`]*$/;
+  const kept = lines.filter((l, i) => !FWD.test(l) && !INTRO.test(l) && !LABEL.test(l) && !(i === lastI && /^[A-Z][a-z]{1,20}[.!]?$/.test(l))
     && !(/^(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)[a-z]*\.?,?\s+\d{1,2}\/\d{1,2}\b/i.test(l)
       && !l.replace(/^\S+\s+\d{1,2}\/\d{1,2}(?:\/\d{2,4})?/, '').toLowerCase().replace(/\d+\s*(?:am|pm)\b|\b(?:am|pm|et|est|edt|pt|pst|pdt|ct|cst|mt|to)\b/g, '').replace(/[^a-z]/g, ''))
     && !/:\s*$/.test(l) && !isHeading(l) && !(/^(?:we|i|it|this|that|because|since|as|so|they|there)\b/i.test(l) && !REQ.test(l.replace(/^(?:we|i)\s+(?:have|had)\b/i, ''))));

@@ -638,6 +638,19 @@ async function executeTool(name, input) {
         const ci = rm.products.filter(p => /\b(ciders?|cidres?|cidras?|sidras?|sidres?)\b/i.test(p.name || ''));
         if (ci.length && ci.length < rm.products.length) { console.log('[product_query] ' + JSON.stringify(searchName) + ' is a beer ask — dropped cider(s): ' + ci.map(p => p.name).join(' | ')); rm.products = rm.products.filter(p => ci.indexOf(p) < 0); }
       }
+      // 750 mL is the DEFAULT for wine and spirits when the ask names no size (DC, Dec 1): a product's 750 mL comes before its
+      // other sizes (Tito's 750 before Tito's 1.75 L); different products keep their relevance order.
+      if (!/\b\d+(?:\.\d+)?\s*(?:ml|l|lt|liters?|litres?|oz)\b|\b(?:magnum|half bottle|split|mini|nip|handle|fifth)\b/i.test(String(q.name || '')) && rm.products.length > 1) {
+        const szKey = p => String((p && p.name) || '').toLowerCase().replace(/\s*[-—]?\s*\d+(?:\.\d+)?\s*(?:ml|l|oz)\b.*$/i, '').replace(/[^a-z0-9]/g, '');
+        const is750 = p => /\b750\s*ml\b/i.test(String(p.name || '') + ' ' + String(p.size || '') + ' ' + String(p.units || '') + ' ' + String(p.sizeStr || '')) || (Number(p.size) === 750 && /^ml$/i.test(String(p.units || '')));
+        const wineSpirit = p => !/beer|seltzer|mixer|non-?alc/i.test(String(p.category || ''));
+        const first = {};
+        rm.products.forEach((p, i) => { const k = szKey(p); if (wineSpirit(p) && is750(p) && first[k] === undefined) first[k] = i; });
+        const ord = rm.products.map((p, i) => ({ p, at: (wineSpirit(p) && !is750(p) && first[szKey(p)] !== undefined && first[szKey(p)] > i) ? first[szKey(p)] + 0.5 + i / 1e4 : i }));
+        ord.sort((x, y) => x.at - y.at);
+        const moved = ord.some((o, i) => o.p !== rm.products[i]);
+        if (moved) { rm.products = ord.map(o => o.p); console.log('[product_query] 750 mL first (no size asked): ' + JSON.stringify(searchName) + ' -> ' + rm.products.slice(0, 3).map(p => p.name).join(' | ')); }
+      }
       // STOCK (stock.js, DC Nov 14) when the ask carries a quantity: a product the customer NAMED (producer words) that the
       // store has too few of is still shown, with what it has + similar products that cover the rest (stock); a GENERIC ask
       // ("vodka", "a red wine") shows only products the store has enough of.
@@ -661,7 +674,7 @@ async function executeTool(name, input) {
       }
       const filtered = rm.products.slice(0, q.limit || 3).map(formatProduct);
       results.push(Object.assign({ query: q.name, found: filtered.length > 0, products: filtered }, rm.searchedAs ? { searched_as: rm.searchedAs } : {},
-        stockOut ? { stock: stockOut, stock_note: STOCK.noteFor([{ name: stockOut.product, asked: qQty, available: stockOut.available, need: stockOut.need, similar: stockOut.similar }]) } : {},
+        stockOut ? { stock: stockOut, stock_note: STOCK.noteFor([{ name: stockOut.product, asked: qQty, available: stockOut.available, need: stockOut.need, similar: stockOut.similar }], { search: true }) } : {},
         !filtered.length && qQty > 1 && !(rm.key && rm.key.length) ? { stock_note: 'Nothing matching "' + searchName + '" has ' + qQty + ' in stock at this store right now.' } : {}));
     }
     // Save first product as basket for proposal/order reuse — but ONLY if there isn't

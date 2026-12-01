@@ -24,11 +24,11 @@ turns:
       contains: ["Product total"]
       not_matches: "(?i)how long is the event"
   - send: "Use only 750 ml bottles… use high west for bourbon"
+    # Since Dec 1 the package is built in 750 mL bottles by default (DC: "always the default should be 750 ML bottles for wine
+    # and spirits unless stated otherwise"), so there is nothing left to convert: no 1 L / 1.5 L / 1.75 L line, High West in.
     expect:
-      contains: ["High West", "3x Belvedere Organic Vodka - 750"]
-      # the 750 mL Chandon may be short of stock: then the 1.5 L stays and the reply says so (stock rule, Nov 27)
-      matches: "(?i)4x Chandon California Brut - 750|Chandon California Brut - 1\\.5 L[^\\n]*(?:in stock|kept)|kept them as is:[^\\n]*Chandon California Brut - 1\\.5 L"
-      log_contains: ["[size-only] 750 mL only", "(same volume)"]
+      contains: ["High West"]
+      not_matches: "(?i)\\b1(?:\\.5|\\.75)? ?L\\b"
   - send: "Find a different gin"
     expect:
       matches: "(?i)750"

@@ -1512,6 +1512,9 @@ async function buildPackage(iv) {
         if(prefer750){ var hb=function(x){ return /\b(?:187|200|375|500)\s*ml\b/i.test(String(x.sizeStr||'')+' '+String(x.name||''))?1:0; }; var ha=hb(a), hbb=hb(b); if(ha!==hbb) return ha-hbb; }
         // Fit to the request (product-match.js): brand + style words present, no type-changing words, pack size.
         var fa=PM.fit(reqForFit,a).score, fb=PM.fit(reqForFit,b).score; if(fa!==fb) return fb-fa;
+        // 750 mL is the DEFAULT for wine and spirits with no size stated (DC, Dec 1: "always the default should be 750 ML bottles
+        // for wine and spirits unless stated otherwise") — right after the fit, before brand / word-count / price tiebreakers.
+        if(prefer750){ var d7a=/\b750\s*ml\b/i.test(String(a.sizeStr||'')+' '+String(a.name||''))?0:1, d7b=/\b750\s*ml\b/i.test(String(b.sizeStr||'')+' '+String(b.name||''))?0:1; if(d7a!==d7b) return d7a-d7b; }
         // Beer: a pack before a single can / bottle when the customer named no size, pack or single (DC, Nov 19: "in case
         // of beers always packs should have the preference" — Compass Group's "Michelob Ultra" became 21 x a 25 OZ Can,
         // whose catalog name matched the request exactly).
@@ -2179,10 +2182,15 @@ async function buildPackage(iv) {
         if (bigEnough.length<(resAll[pIdx]||[]).length) console.log('[buildPackage] '+pl.slot+' slot: '+((resAll[pIdx]||[]).length-bigEnough.length)+' bottle(s) under '+minBottleMl+' mL left out — the customer asked for '+minBottleMl+' mL or larger'+(bigEnough.length?'':' (none left — slot unavailable)'));
         resAll[pIdx]=bigEnough;
       }
-      if (exactBottleMl>0 && (pl.cat==="wine"||pl.cat==="spirits") && pl.slot!=="mixer") {
-        var exactSz=(resAll[pIdx]||[]).filter(function(p){ var ml=bottleMlOf(p.name)||bottleMlOf(p.sizeStr); return ml && Math.abs(ml-exactBottleMl)<=exactBottleMl*0.05; });
-        if (exactSz.length && exactSz.length<(resAll[pIdx]||[]).length) { console.log('[buildPackage] '+pl.slot+' slot: only '+exactBottleMl+' mL bottles, as the customer asked ('+((resAll[pIdx]||[]).length-exactSz.length)+' other size(s) left out)'); resAll[pIdx]=exactSz; }
-        else if (!exactSz.length) console.log('[buildPackage] '+pl.slot+' slot: no '+exactBottleMl+' mL bottle here — other sizes kept');
+      // 750 mL is the DEFAULT bottle for wine and spirits unless the customer stated a size (DC, Dec 1: "always the default should
+      // be 750 ML bottles for wine and spirits unless stated otherwise"); a stated exact size / "750 or larger" rules instead.
+      // 750 mL is the DEFAULT bottle for wine and spirits unless the customer stated a size (DC, Dec 1: "always the default should
+      // be 750 ML bottles for wine and spirits unless stated otherwise"); a stated exact size / "750 or larger" rules instead.
+      var slotMl=exactBottleMl>0?exactBottleMl:(minBottleMl>0?0:750), slotMlDefault=!(exactBottleMl>0);
+      if (slotMl>0 && (pl.cat==="wine"||pl.cat==="spirits") && pl.slot!=="mixer") {
+        var exactSz=(resAll[pIdx]||[]).filter(function(p){ var ml=bottleMlOf(p.name)||bottleMlOf(p.sizeStr); return ml && Math.abs(ml-slotMl)<=slotMl*0.05; });
+        if (exactSz.length && exactSz.length<(resAll[pIdx]||[]).length) { console.log('[buildPackage] '+pl.slot+' slot: only '+slotMl+' mL bottles, '+(slotMlDefault?'the default (no size stated)':'as the customer asked')+' ('+((resAll[pIdx]||[]).length-exactSz.length)+' other size(s) left out)'); resAll[pIdx]=exactSz; }
+        else if (!exactSz.length) console.log('[buildPackage] '+pl.slot+' slot: no '+slotMl+' mL bottle here — other sizes kept');
       }
       // One bottle of a spirit type that needs fewer than a 750 mL's 16 drinks is a 750 mL (or 1 L), not a 1.75 L (Nov 9:
       // Skyy 1.75 L, ~37 drinks, for a 15-guest bar's ~5 vodka drinks).

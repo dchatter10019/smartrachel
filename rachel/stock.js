@@ -127,7 +127,14 @@ async function enforce(lines, { rowFor, search }) {
     // The customer named this product AND gave its quantity (DC: "asks explicitly a quantity for a certain product") — a
     // product Rachel put on a list herself (a cocktail's spirit, an event line) is her pick, even when matched exactly.
     // "3 bottles Pinot Noir" is generic (no producer / brand words in what the customer wrote): the bottle is Rachel's pick.
-    const named = !!(li.match && li.match.kind === 'exact' && li.customer_qty && SM.keyOf(String(li.label || li.name || '')).length);
+    // Also the customer's own brand when the match isn't exact (Dec 1, DC on Slack: "Four Roses Bourbon (standard) x 36" ->
+    // "no standard in stock", and the short line was SPLIT into 9 Four Roses + 19 Bulleit + 8 Jefferson's — other brands put in
+    // for a brand the customer named): a counted line whose pick carries every producer word the customer wrote.
+    const keyW = SM.keyOf(String(li.label || li.name || ''));
+    const pickTxt = nz(String(li.name || '') + ' ' + String((row && row.name) || ''));
+    const ownBrand = !!(li.customer_qty && keyW.length && keyW.every(w => pickTxt.indexOf(nz(w)) >= 0));
+    const named = !!(li.customer_qty && keyW.length && ((li.match && li.match.kind === 'exact') || ownBrand));
+    if (named && !(li.match && li.match.kind === 'exact')) console.log('[stock] ' + li.name + ': the customer\'s own brand (' + keyW.join(' ') + ') — kept, never split into other brands');
     if (named) {
       // The customer's own product: what the store has, and similar products for the rest.
       const need = qty - have;
@@ -220,14 +227,20 @@ async function enforce(lines, { rowFor, search }) {
 }
 
 // The customer-facing note for `short` (appended in code on /chat; given as stock_note on the connector).
-function noteFor(short) {
+// opts.search: the note for a SEARCH (product_query) — nothing was put in the cart, so it never says "so I put N in your cart"
+// (Dec 1, DC on Slack: "instead of 9x Four Roses ... switch to 36 bottles of Evan Williams" -> "only 2 in stock ... so I put 2 in
+// your cart" twice, with no Evan Williams in the cart).
+function noteFor(short, opts) {
   if (!short || !short.length) return '';
+  const search = !!(opts && opts.search);
   return short.map(s => {
     const what = s.name + (s.size && nz(s.name).indexOf(nz(s.size)) < 0 ? ' ' + s.size : '');
     if (s.pick) return s.available > 0
       ? 'Heads-up: the store has only ' + s.available + ' of the ' + s.asked + ' needed for ' + (s.label || what) + ' in stock right now (' + what + ' and similar), so the package has ' + s.available + '.'
       : 'Heads-up: ' + (s.label || what) + ' — nothing that fits is in stock at this store right now, so it isn\'t in the package.';
-    const head = s.available > 0
+    const head = search
+      ? (s.available > 0 ? what + ': the store has only ' + s.available + ' in stock (you asked for ' + s.asked + ').' : what + ': the store has none in stock right now (you asked for ' + s.asked + ').')
+      : s.available > 0
       ? what + ': the store has only ' + s.available + ' in stock (you asked for ' + s.asked + '), so I put ' + s.available + ' in your cart.'
       : what + ': the store has none in stock right now (you asked for ' + s.asked + '), so it is not in your cart.';
     if (!s.similar.length) return head + ' I found nothing similar with ' + s.need + ' in stock.';

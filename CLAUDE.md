@@ -1468,6 +1468,23 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   the new-order "should it go to X again?" question, where a zip-less address that is the whole answer is geocoded
   ([new-order] zip-less address geocoded). Scenario 208, qa/unit/slack-address-dec1.test.js.
 
+- 750 mL DEFAULT + list notes (Dec 1, DC on Slack, Liquid Labs 380 W 33rd St 10001: "always the default should be 750 ML bottles
+  for wine and spirits unless stated otherwise"). Every channel: buildPackage named lines sort the 750 mL right after the fit
+  (before brand / word-count / price), event wine + spirit slots take 750 mL by default (no exact size / "750 or larger" stated;
+  [buildPackage] ... slot: only 750 mL bottles, the default; none carried = other sizes kept), product_query puts a product's
+  750 mL before its other sizes when the ask names no size ([product_query] 750 mL first; add-item uses it). A store without a
+  750 (10001 Aperol: 1 L / 375 mL only) keeps the nearest full bottle. The list: "Prosecco x 24 (anything decent and cheap
+  works!)" was 1 x a 6 x 187 mL pack and "Four Roses Bourbon (standard) x 36" a product "... standard" -> "no standard in stock" ->
+  split into Four Roses + Bulleit + Jefferson's: original-compare.js NOTE_PARENS (a bracketed comment / preference — standard,
+  cheap, any, works, "!"... — is a note; a style / size in brackets stays) in cleanPastedLine AND parseRequest ([list-reconcile]
+  had re-added the note line); "(2 cases)" = the count. stock.js enforce: a counted line whose pick carries every producer word
+  the customer wrote is theirs (kept at the store's count, similar only offered), never split into other brands. Slack italics
+  around list lines no longer read as "no quantities" (order-wording.js); "_Liquor Order:_" is a heading, not a task
+  (instructions.js LABEL). A search's stock note never says "so I put N in your cart" (stock.noteFor {search}); the model's
+  confirm_substitute count is used when it is the customer's own list-line count, and when it isn't used the model is told the
+  cart's real count (quantity_note; "Swapped in Ruffino (24 bottles)" with 1 in the cart, PDF printed 1). Scenario 209,
+  qa/unit/liquor-list-dec1.test.js.
+
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days
   so PDFs sent before Oct 15 still open (ask DC first; nginx).

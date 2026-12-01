@@ -58,6 +58,7 @@ function parseRequest(text, onHand) {
       if (onHand && OH.isOnHand(part, onHand)) continue;
       const alt = (part.match(/\((?:or\s+)?([^)]*)\)/i) || [])[1] || '';
       const orAlt = /^\s*or\b/i.test(((part.match(/\(([^)]*)\)/) || [])[1]) || '') ? alt.replace(/^\s*\d+\s*[x×]\s*/i, '') : '';
+      part = part.replace(NOTE_PARENS, ' ');
       part = part.replace(/\([^)]*\)/g, m0 => /^\(\s*or\b/i.test(m0) ? '' : ' ' + m0.slice(1, -1) + ' ').trim();
       // "Robert Mondavi Cab Sav is good to go" = that product (Nov 11: the approval words kept it from matching its line).
       part = part.replace(/\s+(?:is|are|'s)\s+(?:good|fine|ok(?:ay)?|great|perfect)(?:\s+to\s+go)?\s*[.!]*\s*$/i, '').trim();
@@ -285,18 +286,25 @@ function namedFromRow(r) {
 // A line copied from Rachel's own list / search results (Nov 11, DC on Claude Code): "2x Woodford Reserve ... - 750 ML —
 // $48.94 ea = $97.88", "Bacardi Gold Rum 750 mL — $19.79", "Modelo Especial 24 x 12 OZ — $62.99/case". The prices, the
 // " - " before the size and the "24 x 12 OZ" pack are read as a pack, never as words of the name or a count of 24.
+// A comment / preference in brackets is not part of a product name (Dec 1, DC on Slack: "Prosecco x 24 (anything decent and
+// cheap works!)" was read as 1 x "Prosecco x 24 anything decent and cheap works!" (-> 1 x a 6 x 187 mL pack) and "Four Roses
+// Bourbon (standard) x 36" as a product named "... standard" ("no standard in stock" -> split into Bulleit + Jefferson's)).
+// A style or size in brackets ("(Reposado)", "(1.75L)") stays.
+const NOTE_PARENS = /\s*\((?=[^)]*(?:!|\b(?:this|is|are|in addition|already|also|please|instead|keep|same|as well|for|standard|regular|normal|basic|classic|usual|any|anything|whatever|cheap|cheaper|cheapest|inexpensive|affordable|budget|decent|works?|fine|ok|okay|good|nice|preferred|prefer|preferably|ideally|if possible|or similar|similar)\b))[^)]*\)/gi;
 function cleanPastedLine(line0) {
   return String(line0 || '')
     .replace(/\s*[—–]\s*\$\s*[\d,]+(?:\.\d+)?(?:\s*\/\s*(?:case|pack|btl|bottle|ea|each|can))?(?:\s*(?:ea|each)\b)?(?:\s*=\s*\$\s*[\d,]+(?:\.\d+)?)?/gi, ' ')
     .replace(/\s+-\s+(?=\d+(?:\.\d+)?\s*(?:ml|l|oz|liters?)\b)/i, ' ')
     .replace(/\b(\d{1,2})\s*[x×]\s*(\d+(?:\.\d+)?)\s*(oz|ml)\b/i, '$1-pack $2 $3')
     // a note in brackets is not part of the name: "(This is in addition to the beers already there)"
-    .replace(/\s*\((?=[^)]*\b(?:this|is|are|in addition|already|also|please|instead|keep|same|as well|for)\b)[^)]*\)/gi, ' ')
+    .replace(NOTE_PARENS, ' ')
     .replace(/\s+/g, ' ').trim();
 }
 
 function namedFromListLine(line0) {
   let line = cleanPastedLine(String(line0 || '').trim().replace(/^\s*[-•*·]\s*/, '')), m;
+  // a count in brackets at the end: "Josh Cabernet (2 cases)" = 2 cases (was 1 case of "Josh Cabernet 2")
+  line = line.replace(/^(.*[a-z].*?)\s*\((\d{1,4})\s*(cases?|btls?|bottles?|bts?|cans?)\)\s*$/i, '$1 $2 $3');
   if ((m = line.match(/^(\d{1,4})\s+(\d+(?:\.\d+)?\s*(?:ml|l|lt|oz))\s+(?:btls?|bts?|bottles?|cans?)\.?\s+(?:of\s+)?(.+)$/i))) line = m[1] + ' x ' + m[3] + ' ' + m[2].replace(/\s+/g, '');   // "3 1L btls of Bourbon"
   else if ((m = line.match(/^(\d{1,4}|a|an|one)\s+(cases?)\s+(?:of\s+)?(.+)$/i))) line = (/^\d/.test(m[1]) ? m[1] : 1) + ' x ' + m[3] + ' case';
   else if ((m = line.match(/^(\d{1,4})\s*(?:[x×]\s*)?(?!\d|ml\b|l\b|oz\b|pk\b|pack)(.+)$/i)) && !/^\s*(?:ml|l|oz|liters?|litres?)\b/i.test(m[2])) line = m[1] + ' x ' + m[2].replace(/^\s*(?:bottles?|btls?|bts?|cans?)\.?\s+of\s+/i, '');

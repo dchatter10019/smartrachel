@@ -823,10 +823,31 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           let qtyOk = RL.validQty(qtyIn);
           if (qtyIn != null && qtyIn !== '') {
             if (!qtyOk) console.log('[confirm-substitute] replacement_quantity ' + JSON.stringify(qtyIn) + ' IGNORED (not a whole number >= 1) — the quantity is asked again if unknown');
-            else if (!RL.qtyInMessage(qtyOk, customerMessage)) { console.log('[confirm-substitute] replacement_quantity ' + qtyOk + ' ignored - not in customer message (' + JSON.stringify(String(customerMessage || '').slice(0, 80)) + ')'); qtyOk = 0; }
+            else if (!RL.qtyInMessage(qtyOk, customerMessage) && (() => {
+              // the count the customer wrote for this item in their own list ("Prosecco x 24 ..." -> "use ruffino prosecco" = 24)
+              const words = (String(saInput.replacement_name || '') + ' ' + String(saInput.original_item || '')).toLowerCase().match(/[a-z]{5,}/g) || [];
+              const STOPW = /^(?:bottle|bottles|liter|litre|brut|extra|white|vodka|whiskey|whisky|bourbon|tequila|wines?)$/;
+              const keyw = words.filter(w => !STOPW.test(w));
+              const ln = String((sessionState && sessionState.originalRequest) || '').split(/\n+/).find(l => keyw.some(w => l.toLowerCase().includes(w)) && RL.qtyInMessage(qtyOk, l));
+              if (ln) { console.log('[confirm-substitute] replacement_quantity ' + qtyOk + ' -> used (the customer\'s own list line: ' + JSON.stringify(ln.trim().slice(0, 70)) + ')'); return false; }
+              return true;
+            })()) { console.log('[confirm-substitute] replacement_quantity ' + qtyOk + ' ignored - not in customer message (' + JSON.stringify(String(customerMessage || '').slice(0, 80)) + ')'); qtyOk = 0; }
             else console.log('[confirm-substitute] replacement_quantity ' + qtyOk + ' -> qty ' + qtyOk + ' used (in the customer message)');
           }
           const result = await onSubstituteConfirmed(saInput.original_item || '', saInput.replacement_name || '', saInput.replacement_price || 0, saInput.replacement_size || '', qtyOk);
+          // The model's count was not used: tell it the count the cart really has, so the reply never says another one (Dec 1, DC
+          // on Slack: "Swapped in Ruffino Prosecco (24 bottles × $14.96)" while the cart had 1 — and the PDF printed 1).
+          if (RL.validQty(qtyIn) && !qtyOk && sessionState) {
+            let liA = []; try { liA = JSON.parse(sessionState.lastLineItems || '[]'); } catch (e) {}
+            const nzR = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+            const rn = nzR(saInput.replacement_name);
+            const line = rn ? liA.find(l => nzR(l.name) === rn) || liA.find(l => nzR(l.name).indexOf(rn) >= 0 || rn.indexOf(nzR(l.name)) >= 0) : null;
+            if (line && Number(line.qty) !== Number(qtyIn)) {
+              console.log('[confirm-substitute] the model asked for ' + qtyIn + ', the cart has ' + line.qty + ' x ' + line.name + ' — the model is told the real count');
+              const r0 = result && typeof result === 'object' ? result : { success: true };
+              return Object.assign({}, r0, { cart_quantity: Number(line.qty), quantity_note: 'IN THE CART: ' + line.qty + ' x ' + line.name + ' (not ' + qtyIn + '). Say ' + line.qty + ' — never ' + qtyIn + '.' });
+            }
+          }
           return result || { success: true };
         }
         // The edit reader already regenerated the PDF this turn from this same basket: no second PDF (Nov 16, DC email: the reply
