@@ -3312,6 +3312,12 @@ app.post('/chat', async (req, res) => {
     // The answer to "I found <street> in <zip>, not <typed zip> ... is that right?" (state.addrMismatch, set below): a yes
     // takes Google's address; the SAME typed address again keeps what the customer typed (they know their building's zip);
     // anything else is read as a new address.
+    // Slack formatting around an address answer is plain text first (address-extract.js slackPlain; Dec 1, DC on Slack: a maps
+    // link around "700 NW 1" lost the street, "_380 W 33rd St, New York, NY_" was never geocoded).
+    if (['addr', 'addr_new'].includes(state.step)) {
+      const sp = require('./address-extract.js').slackPlain(message).trim();
+      if (sp && sp !== message.trim()) { console.log('[addr] Slack formatting removed: ' + JSON.stringify(message.slice(0, 80)) + ' -> ' + JSON.stringify(sp.slice(0, 80))); message = sp; msgLower = message.toLowerCase(); }
+    }
     let addrMismatchKept = false;
     if (state.addrMismatch && (['addr', 'addr_new'].includes(state.step) || (state.step === 'ready' && !state.orderStep && !state.proposalStep))) {
       const mm = state.addrMismatch; state.addrMismatch = null; saveFlowState();
@@ -3984,8 +3990,19 @@ app.post('/chat', async (req, res) => {
       state.orderStep = null; state.orderData = null; state.proposalStep = null;
     }
     if (state.step === 'ready' && !state.orderStep && !state.proposalStep && state.address) {
-      const addrIn = require('./address-extract.js').findAddress(message);
+      let addrIn = require('./address-extract.js').findAddress(message);
       if (state.newOrderAddrAsk) {
+        // The answer is read as plain text (Dec 1, DC on Slack: a maps link around "700 NW 1" / an italic address); a
+        // zip-less address that is the whole answer ("380 W 33rd St, New York, NY") is geocoded here, so the address-change
+        // block below gets it with its zip (it was "held, asked again").
+        { const AX = require('./address-extract.js'); const sp = AX.slackPlain(message).trim();
+          if (sp && sp !== message.trim()) { console.log('[new-order] Slack formatting removed: ' + JSON.stringify(message.slice(0, 80)) + ' -> ' + JSON.stringify(sp.slice(0, 80))); message = sp; msgLower = message.toLowerCase(); addrIn = AX.findAddress(message); }
+          if (!addrIn && message.split(/\s+/).length <= 14 && AX.findAddressNoZip('address ' + message)) {
+            const nz = AX.findAddressNoZip('address ' + message); let g = null; try { g = await geocodeAddress(nz); } catch (e) {}
+            if (g && g.zip && g.formatted) { console.log('[new-order] zip-less address geocoded: ' + JSON.stringify(nz) + ' -> ' + g.formatted); message = g.formatted; msgLower = message.toLowerCase(); addrIn = AX.findAddress(message) || g.formatted; }
+            else console.log('[new-order] zip-less address NOT geocoded: ' + JSON.stringify(nz));
+          }
+        }
         const yesA = /^\s*(?:yes|yep|yeah|yup|y|sure|correct|same|same (?:one|address|place)|that'?s (?:right|correct|fine)|ok(?:ay)?|use (?:it|that|the (?:old|same|previous) (?:one|address))|the (?:old|same|previous) (?:one|address)|keep it|please do)\b/i.test(message) && !/\b(?:no|not|different|change|new)\b/i.test(message);
         const noA = !addrIn && /^\s*(?:no|nope|nah|different|change it|a different (?:one|address)|new (?:one|address)|not (?:that|the same))\b/i.test(message);
         const held = state.newOrderHeld || '';

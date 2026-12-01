@@ -1,0 +1,29 @@
+name: slack-formatted-address
+# Dec 1 (DC on Slack): Slack linked part of an address ("<maps-url|700 NW 1>st ave, suite 1400, Miami, FL, 33136") — the link was
+# removed with its label and Rachel asked for the street; an italic zip-less address ("_380 W 33rd St, New York, NY_") was never
+# geocoded and Rachel asked for the address twice. address-extract.js slackPlain at the address step.
+tags: [address]
+format: slack
+turns:
+  - send: reset
+  - send: "hi"
+    expect: {contains: ["21"]}
+  - send: "yes"
+    expect: {matches: "(?i)address"}
+  - send: "_380 W 33rd St, New York, NY_"
+    expect:
+      matches: "(?i)delivering to 380 W 33rd St"
+      not_matches: "(?i)need a street address|full street address"
+      log_contains: ["Slack formatting removed"]
+  - send: "start a new order"
+    expect: {matches: "(?i)address"}
+  - send: "<https://www.google.com/maps/search/700+NW+1?entry=gmail&amp;source=g|700 NW 1>st ave, suite 1400, Miami, FL, 33136"
+    expect:
+      matches: "(?i)delivering to 700 NW 1st Ave"
+      not_matches: "(?i)need the full street address|need a street address"
+  - send: "start a new order"
+    expect: {matches: "(?i)700 NW 1st Ave.*again"}
+  - send: "_380 W 33rd St, New York, NY_"
+    expect:
+      matches: "(?i)380 W 33rd St"
+      not_matches: "(?i)should this order go to"

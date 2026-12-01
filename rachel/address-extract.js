@@ -29,6 +29,19 @@ function unwrap(t) {
   return out;
 }
 
+// Slack formatting read as plain text (Dec 1, DC on Slack): Slack links an address it recognises ("<https://www.google.com/maps/
+// search/700+NW+1...|700 NW 1>st ave, suite 1400, Miami, FL, 33136") — cleanTyped removed the whole link, the street was lost and
+// Rachel asked for it; an italic address ("_380 W 33rd St, New York, NY_") was never geocoded (the underscore is a word
+// character, so the house number didn't start a word) and Rachel asked again twice. A labelled link = its label; italic / bold /
+// strike markers around words go; &amp; &lt; &gt; are decoded. Underscores inside a word (john_doe@x.com) are kept.
+function slackPlain(text) {
+  return String(text || '')
+    .replace(/<((?:https?|mailto|tel):[^|>\s]*)\|([^>]*)>/gi, '$2')
+    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/(^|[\s(\[])[_*~]+(?=[^\s_*~])/gm, '$1')
+    .replace(/([^\s_*~])[_*~]+(?=$|[\s,.;:!?)\]])/gm, '$1');
+}
+
 // An email's address block as Gmail / Outlook send it (Nov 13, DC forwarding Eterra Kitchen):
 //   "*Delivery Address:*\nHI USA NYC Hostel – Penthouse\n891 Amsterdam Ave\n<https://www.google.com/maps/...>\nNew York, NY"
 //   -> stored as "*Delivery Address:891 Amsterdam Ave, New York, NY 10025";
@@ -36,7 +49,7 @@ function unwrap(t) {
 //   broke the street off). Links, bold markers and a "Delivery Address:" label are removed first; at the address step the
 //   lines before the street line (a venue name) are dropped too (cleanTyped(text, {fromStreet: true})).
 function cleanTyped(text, opts) {
-  let t = String(text || '').replace(/\r/g, '')
+  let t = slackPlain(text).replace(/\r/g, '')
     .replace(/^[ \t]*<\s*(?:https?:\/\/|mailto:)[^>]*>[ \t]*(?:\n|$)/gim, '')   // a link alone on its line goes with its line
     .replace(/<\s*(?:https?:\/\/|mailto:)[^>]*>/gi, '').replace(/\[([^\]]*)\]\((?:https?:\/\/|mailto:)[^)]*\)/gi, '$1')
     .replace(/[*_]{1,2}([^*_\n]*?)[*_]{1,2}/g, '$1').replace(/^[ \t]*[*_]+[ \t]*$/gm, '').replace(/[*]/g, '')
@@ -189,4 +202,4 @@ function zipOf(text) {
   return last;
 }
 
-module.exports = { zipOf, splitAddress, findAddress, findAddressNoZip, formatGeocoded, stripLeadingName, cleanTyped, addressAfterLabel };
+module.exports = { slackPlain, zipOf, splitAddress, findAddress, findAddressNoZip, formatGeocoded, stripLeadingName, cleanTyped, addressAfterLabel };

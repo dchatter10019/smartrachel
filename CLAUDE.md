@@ -1460,6 +1460,14 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   * Compass Group" from a Nov 25 save). (7) The edit-reader "How many" close says "packs" for a pack product. Scenario 206,
   qa/unit/slack-nov30-evening.test.js.
 
+- Slack-formatted addresses (Dec 1, DC on Slack): "<maps-url|700 NW 1>st ave, suite 1400, Miami, FL, 33136" (Slack linked part
+  of the street) -> cleanTyped removed the link WITH its label -> "I need the full street address"; "_380 W 33rd St, New York, NY_"
+  (italic, no zip) was never geocoded (the "_" glued to the house number broke the \b check) -> asked twice. Now
+  address-extract.js slackPlain (labelled link = its label, _ * ~ markers around words removed, &amp; decoded; inside-word
+  underscores kept) runs in cleanTyped and on the message at the addr / addr_new steps ([addr] Slack formatting removed) and at
+  the new-order "should it go to X again?" question, where a zip-less address that is the whole answer is geocoded
+  ([new-order] zip-less address geocoded). Scenario 208, qa/unit/slack-address-dec1.test.js.
+
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days
   so PDFs sent before Oct 15 still open (ask DC first; nginx).
