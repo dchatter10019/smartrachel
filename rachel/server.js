@@ -407,9 +407,23 @@ async function callShoppingTool(name, args) {
   return rl ? JSON.parse(JSON.parse(rl.replace('data:', '').trim()).result.content[0].text) : null;
 }
 // Catalog rows for a name in the store serving zip (shopping-agent product_query, first 12 + the product fields).
+// Bevvi's search can miss a product searched by its OWN full name (Dec 1, DC on Slack, saved basket "EY - May 5 2027",
+// Miami 33136: "Catena Malbec - 750 ML" returned only Nicolás Catena Zapata Red, "CVNE Cune Rioja Crianza - 750 ML" nothing —
+// both on the shelf; the load said "out of stock" and then offered Catena Malbec as the similar in-stock wine). When no row
+// is the exact name asked, shorter forms are searched (CS.variants) and only a row with that exact name is added.
 async function catalogSearch(zip, name, category) {
-  const r = await callShoppingTool('product_query', { queries: [{ name, category: category || '', limit: 12 }], zip, email: 'line-resolve@getbevvi.com' });
-  return ((r && r.results) || []).flatMap(x => x.products || []);
+  const q = async (n) => { const r = await callShoppingTool('product_query', { queries: [{ name: n, category: category || '', limit: 12 }], zip, email: 'line-resolve@getbevvi.com' }); return ((r && r.results) || []).flatMap(x => x.products || []); };
+  const rows = await q(name);
+  const CS = require('./catalog-name-search.js');
+  if (!CS.looksLikeCatalogName(name) || rows.some(r => CS.sameName(r.name, name))) return rows;
+  for (const v of CS.variants(name)) {
+    let more = [];
+    try { more = await q(v); } catch (e) { continue; }
+    const hit = more.filter(r => CS.sameName(r.name, name));
+    if (hit.length) { console.log('[catalog-search] "' + name + '" not returned by its own name — found searching "' + v + '"'); return hit.concat(rows.filter(r => !hit.some(h => h.product_id && h.product_id === r.product_id))); }
+  }
+  console.log('[catalog-search] "' + name + '" not found by its own name or ' + CS.variants(name).map(v => '"' + v + '"').join(' / '));
+  return rows;
 }
 // A placed order (API success) leaves the cart; kept on placedOrder for reopen. Shared by the LLM's place_order
 // (onOrderPlaced) and the email order path (placeEmailOrder) so both record it the same way.

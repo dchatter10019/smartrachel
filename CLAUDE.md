@@ -1485,6 +1485,15 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   cart's real count (quantity_note; "Swapped in Ruffino (24 bottles)" with 1 in the cart, PDF printed 1). Scenario 209,
   qa/unit/liquor-list-dec1.test.js.
 
+- Saved basket "out of stock" for bottles on the shelf (Dec 2, DC: "many times it's saying some of the items not available when
+  they are actually available"). Bevvi's search can miss a product searched by its OWN full name: Miami 33136 "Catena Malbec -
+  750 ML" returned only Nicolás Catena Zapata Red, "CVNE Cune Rioja Crianza - 750 ML" nothing (both stock 10; the load then
+  offered Catena Malbec as the "similar in stock" wine). server.js catalogSearch (saved-basket load, line-resolve at checkout /
+  email order / connector order-preview, pick lookups): a catalog-shaped name (size / pack) with no exact-name row is searched
+  again in shorter forms (rachel/catalog-name-search.js variants: no dash, no size, no first word, last two words; max 4) and
+  only a row with that exact name is added ([catalog-search] ... found searching "..."). Live check: all 62 saved lines found.
+  qa/unit/catalog-name-search.test.js.
+
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days
   so PDFs sent before Oct 15 still open (ask DC first; nginx).
