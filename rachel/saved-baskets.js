@@ -6,7 +6,7 @@
 //   "load my Holiday Party basket"       -> its lines are the cart again (prices refreshed from the store in server.js)
 //   "delete the saved basket Holiday Party"
 // Kept in RACHEL_DATA_DIR/saved-baskets.json: { "<email>": [ {name, items, created_at, updated_at, zip, address,
-// client, fees, total, channel} ] }. A QA identity's baskets stay under its own address. Re-saving a name replaces its
+// client, fees, total, channel, event: {guests, hours, budget, date, time}} ] }. A QA identity's baskets stay under its own address. Re-saving a name replaces its
 // lines and keeps its created date.
 const fs = require('fs');
 const FILE = () => require('./data-dir.js').file('saved-baskets.json');
@@ -123,6 +123,8 @@ function save(email, name, items, extra = {}) {
   const all = readAll(), arr = all[k] || (all[k] = []);
   const now = new Date().toISOString();
   const i = arr.findIndex(b => norm(b.name) === norm(name));
+  // The event (basket-event.js): a re-save keeps the saved values the new conversation doesn't give.
+  if (extra && 'event' in extra) { const ev = require('./basket-event.js').merge(i >= 0 ? arr[i].event : null, extra.event); extra = Object.assign({}, extra); if (ev) extra.event = ev; else delete extra.event; }
   const entry = Object.assign({}, i >= 0 ? arr[i] : { created_at: now }, extra, { name, items, total: totalOf(items), updated_at: now });
   if (i >= 0) arr[i] = entry; else arr.push(entry);
   if (arr.length > MAX) { arr.sort((a, b) => String(a.updated_at).localeCompare(String(b.updated_at))); arr.splice(0, arr.length - MAX); }
@@ -146,13 +148,15 @@ const lineText = li => qtyOf(li) + 'x ' + li.name + ' — ' + money(parseFloat(l
 const SAVED_CLAIM = /\b(?:saved|i'?ve saved|i saved|is saved|has been saved)\b[^.\n]{0,60}\b(?:basket|cart)\b|\b(?:basket|cart)\b[^.\n]{0,60}\b(?:saved|is ready to go whenever)\b/i;
 function claimsSaved(text) { return SAVED_CLAIM.test(String(text || '')); }
 
+// " — event: 80 guests, 3 hours, budget $2,000, December 17, 2026 at 6:00 PM - 9:00 PM" ('' when the basket has none)
+function evText(b) { const t = b && b.event ? require('./basket-event.js').text(b.event) : ''; return t ? ' — event: ' + t : ''; }
 // Bullets, never "1." — a numbered list would be read by the multi-pick resolver as options to pick from.
 function listText(email) {
   const all = list(email);
   if (!all.length) return 'You don\'t have any saved baskets yet. When your cart looks right, say "save this basket as <name>" and I\'ll keep it for you.';
   const rows = all.map(b => {
     const n = (b.items || []).length, c = fmtDate(b.created_at), u = fmtDate(b.updated_at);
-    return '• *' + b.name + '* — ' + n + ' item' + (n === 1 ? '' : 's') + ', ' + money(b.total) + ' — saved ' + c + (u && u !== c ? ' (updated ' + u + ')' : '') + (b.address ? ' — delivery to ' + b.address : b.zip ? ' — delivery ' + b.zip : '');
+    return '• *' + b.name + '* — ' + n + ' item' + (n === 1 ? '' : 's') + ', ' + money(b.total) + ' — saved ' + c + (u && u !== c ? ' (updated ' + u + ')' : '') + evText(b) + (b.address ? ' — delivery to ' + b.address : b.zip ? ' — delivery ' + b.zip : '');
   });
   return 'Your saved baskets (' + all.length + '):\n\n' + rows.join('\n') + '\n\nSay "load <name>" to put one in your cart, or "delete saved basket <name>" to remove one.';
 }
@@ -161,7 +165,7 @@ function listText(email) {
 function choiceText(email) {
   const all = list(email);
   if (!all.length) return '';
-  const rows = all.slice(0, 10).map(b => { const n = (b.items || []).length; return '• *' + b.name + '* — ' + n + ' item' + (n === 1 ? '' : 's') + ', ' + money(b.total) + ' — saved ' + fmtDate(b.created_at) + (b.address ? ' — delivery to ' + b.address : ''); });
+  const rows = all.slice(0, 10).map(b => { const n = (b.items || []).length; return '• *' + b.name + '* — ' + n + ' item' + (n === 1 ? '' : 's') + ', ' + money(b.total) + ' — saved ' + fmtDate(b.created_at) + evText(b) + (b.address ? ' — delivery to ' + b.address : ''); });
   return 'Would you like to start a new order, or load one of your saved baskets?\n\nYour saved basket' + (all.length === 1 ? '' : 's') + ':\n' + rows.join('\n') +
     (all.length > 10 ? '\n(and ' + (all.length - 10) + ' more — say "show my saved baskets")' : '') + '\n\nReply "new order", or the name of a basket to load it.';
 }

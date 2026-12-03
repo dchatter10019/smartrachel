@@ -1224,6 +1224,15 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   "new order" -> the address question; a basket's name / "load X" -> loaded at its saved address; "load" / "show" -> the
   list again, asking which; anything else (an address, a request) is handled as before. No saved baskets = the address
   question as before. Scenario 184.
+  Dec 3 (DC: "save with the parameters like number of people ..., number of hours, Date and time and the budget"): every save
+  keeps the EVENT with the basket (rachel/basket-event.js eventOf: guests / hours / budget from state.eventParams -> eventFacts ->
+  state.eventMemo; date from savedEventDate -> eventParams.event_date -> memo; time from the memo). state.eventMemo = the fact
+  reader's reading of each message (new keys event_time, budget {total, per_person}; [event-memo]), cleared with the cart. The
+  save reply ("Saved with the event: 40 guests, 3 hours, budget $1,200, December 17, 2026 at 6:00 PM - 9:00 PM"), the list and
+  the choice text show it; a re-save keeps saved values the new conversation doesn't give; a load shows it and restore()s it
+  onto the conversation (eventParams guests / hours / budget, savedEventDate, memo time — values this conversation already has
+  stay), so rebuilds / drinks check / proposal don't re-ask. Baskets saved before have no event. Scenario 212,
+  qa/unit/basket-event.test.js.
 
 - Swap with no known quantity (Nov 20 nightly, pick-plus-question / F-0016: "Instead of the Bacardi I'd like a higher end
   bourbon, same 5 bottles" — the edit reader removed the 5x Bacardi, the Buffalo Trace picked next went in at a silent 1x

@@ -1,0 +1,32 @@
+name: saved-basket-event-details
+# Dec 3 (DC): "when we are saving the basket, can you save with the parameters like number of people associated with the
+# event, number of hours, Date and time and the budget". basket-event.js: guests / hours / budget from the build
+# (eventParams), date / time from the fact reader's reading of the brief (state.eventMemo) -> saved with the basket, shown
+# in the save reply, the list and the load, and put back on the conversation by a load. Plain = email / WhatsApp /
+# rachel_chat (rule 8); Slack shares /chat.
+tags: [basket]
+format: plain
+turns:
+  - send: reset
+  - send: "I need drinks for 40 guests, 3 hours, budget $1,200. The event is on December 17 from 6-9pm. Only beer and wine, about even."
+    expect: {matches: "(?i)21"}
+  - send: "yes"
+    expect: {matches: "(?i)address"}
+  - send: "1 Rockefeller Plaza, New York, NY 10020"
+    expect: {contains: ["Product total"]}
+  - send: "save this basket as QA Holiday Gala"
+    expect:
+      contains: ["Saved your basket as", "QA Holiday Gala", "Saved with the event", "40 guests", "3 hours", "$1,200"]
+      matches: "December 17, \\d{4} at 6:00 PM"
+      log_contains: ["[saved-basket] saved \"QA Holiday Gala\"", "\"guests\":40"]
+  - send: "start a new order"
+  - send: "yes"
+  - send: "show my saved baskets"
+    expect:
+      matches: "QA Holiday Gala\\*?[^\\n]*event: 40 guests, 3 hours, budget \\$1,200, December 17"
+  - send: "load QA Holiday Gala"
+    expect:
+      contains: ["Loaded your saved basket", "Event: 40 guests, 3 hours, budget $1,200", "Product total"]
+      log_contains: ["[saved-basket] load \"QA Holiday Gala\": event"]
+  - send: "delete saved basket QA Holiday Gala"
+    expect: {contains: ["Deleted your saved basket"]}

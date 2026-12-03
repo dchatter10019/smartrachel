@@ -522,7 +522,7 @@ function clearCart(state, email, format, why) {
   { const kpC = KEPTP.keepFrom(state); if (kpC) state.keptProposal = kpC; }   // the proposal can be picked up again by name
   state.lastLineItems = '[]'; state.pendingSubstitutes = []; state.unavailableQty = {}; state.pendingAddOffer = null; state.pendingStock = null; state.pendingQtyFor = null; state.mixersSettled = false; state.eventFacts = null;
   state.shownOptions = null; state.proposalWithOptions = false; if (!(state.bottlePrice && Date.now() - (state.bottlePrice.at || 0) < 120000)) state.bottlePrice = null;   // one stated this turn stays
-  state.originalRequest = ''; state.onHand = []; state.onHandReleased = [];
+  state.originalRequest = ''; state.onHand = []; state.onHandReleased = []; state.eventMemo = null;
   state.lastProposalUrl = ''; state.savedClientName = ''; state.savedEventDate = ''; state.eventDateNone = false;
   state.taxExempt = false; state.proposalHideAddress = false; state.proposalOpts = {}; state.eventParams = state.qa ? { qa: true } : {}; state.savedTipChoice = null;
   state.orderStep = null; state.orderData = null; state.proposalStep = null; state.lastCta = null; state.replacingOrder = null; state.emailReplace = null;
@@ -2654,7 +2654,11 @@ app.post('/chat', async (req, res) => {
   // started here (no wait), awaited only where a fact is needed and the code found nothing.
   const FR = require('./fact-reader.js');
   const frCtx = { session: sessionKey, channel: format === 'plain' ? 'email' : (format || 'slack'), qa: !!isQA, said: message };
-  if (!/^__/.test(String(message || ''))) FR.factsFor(message, { qa: isQA }).catch(() => null);
+  if (!/^__/.test(String(message || ''))) FR.factsFor(message, { qa: isQA }).then(f => {
+    // The event this conversation is for (guests, hours, budget, date, time) — kept for a saved basket (basket-event.js; DC, Dec 3).
+    try { const stEM = getState(sessionKey), chEM = require('./basket-event.js').remember(stEM, f, require('./event-date.js').normalizeEventDate);
+      if (chEM.length) { saveFlowState(); console.log('[event-memo] from the message: ' + chEM.map(k => k + '=' + JSON.stringify(stEM.eventMemo[k])).join(', ')); } } catch (e) {}
+  }).catch(() => null);
   // EDIT READER (edit-reader.js, DC Nov 14): the model reads basket changes; started here, used at the EDIT READER block.
   const ER = require('./edit-reader.js');
   const erCtx = () => {
@@ -3703,10 +3707,13 @@ app.post('/chat', async (req, res) => {
           return sbReply('Happy to save it. What would you like to call this basket? (e.g. "Holiday Party")');
         }
         try {
-          const { entry, replaced } = SB.save(who, sbCmd.name, itemsS, { zip: state.zip || '', address: state.address || '', client: state.savedClientName || '', fees: state.proposalOpts && Object.keys(state.proposalOpts).length ? state.proposalOpts : null, tax_exempt: !!state.taxExempt, channel: format || '', session: sessionKey });
-          console.log('[saved-basket] ' + (replaced ? 'UPDATED' : 'saved') + ' "' + entry.name + '" for ' + who + ': ' + itemsS.length + ' line(s), ' + SB.money(entry.total) + (state.zip ? ', zip ' + state.zip : ''));
+          const BEV = require('./basket-event.js'), evS = BEV.eventOf(state);
+          const { entry, replaced } = SB.save(who, sbCmd.name, itemsS, { event: evS, zip: state.zip || '', address: state.address || '', client: state.savedClientName || '', fees: state.proposalOpts && Object.keys(state.proposalOpts).length ? state.proposalOpts : null, tax_exempt: !!state.taxExempt, channel: format || '', session: sessionKey });
+          console.log('[saved-basket] ' + (replaced ? 'UPDATED' : 'saved') + ' "' + entry.name + '" for ' + who + ': ' + itemsS.length + ' line(s), ' + SB.money(entry.total) + (state.zip ? ', zip ' + state.zip : '') + ', event: ' + (entry.event ? JSON.stringify(entry.event) : 'none known'));
+          const evTxtS = BEV.text(entry.event);
           return sbReply((replaced ? 'Updated your saved basket *' + entry.name + '* (first saved ' + SB.fmtDate(entry.created_at) + ')' : 'Saved your basket as *' + entry.name + '*') +
             ' — ' + itemsS.length + ' item' + (itemsS.length === 1 ? '' : 's') + ', ' + SB.money(entry.total) + ' product total.\n\n' + itemsS.map(SB.lineText).join('\n') +
+            (evTxtS ? '\n\nSaved with the event: ' + evTxtS + '.' : '') +
             '\n\nSay "load ' + entry.name + '" any time to bring it back, or "show my saved baskets" to see them all. Your cart is unchanged — would you like to place the order, generate a PDF proposal, or keep editing?');
         } catch (e) { console.log('[saved-basket] save FAILED: ' + e.message); return sbReply('Sorry — I couldn\'t save that basket just now. Please try again in a moment.'); }
       }
@@ -3809,6 +3816,8 @@ app.post('/chat', async (req, res) => {
           if (e.client) state.savedClientName = SB.cleanClient(e.client);
           if (e.fees) { state.proposalOpts = Object.assign({}, e.fees); state.eventParams = Object.assign({}, state.eventParams || {}, { proposalOpts: state.proposalOpts }); }
           if (e.tax_exempt) state.taxExempt = true;
+          let evSetL = []; try { evSetL = require('./basket-event.js').restore(state, e.event); } catch (er) { console.log('[saved-basket] event NOT restored: ' + er.message); }
+          if (e.event) console.log('[saved-basket] load "' + e.name + '": event ' + JSON.stringify(e.event) + (evSetL.length ? ' — restored: ' + evSetL.join(', ') : ' — the conversation already had its own values'));
           saveFlowState();
           try { if (email) saveBasket(email, state.lastLineItems, '', format || 'slack').catch(() => {}); } catch (er) {}
           console.log('[saved-basket] loaded "' + e.name + '" for ' + who + ' (saved ' + e.created_at + '): ' + kept.length + '/' + items.length + ' line(s)' + (gone.length ? ', left out: ' + gone.join(' | ') : '') + (changes.length ? ', repriced: ' + changes.join(' | ') : '') + (unchecked.length ? ', NOT checked (search failed): ' + unchecked.join(' | ') : '') + (before ? ', replaced a ' + before + '-line cart' : ''));
@@ -3818,6 +3827,7 @@ app.post('/chat', async (req, res) => {
           const rL = (sbAddrNote ? sbAddrNote + '\n\n' : '') + 'Loaded your saved basket *' + e.name + '* (saved ' + SB.fmtDate(e.created_at) + (SB.fmtDate(e.updated_at) !== SB.fmtDate(e.created_at) ? ', updated ' + SB.fmtDate(e.updated_at) : '') + ')' +
             (before ? ' — it replaces the ' + before + ' item' + (before === 1 ? '' : 's') + ' that were in your cart' : '') + '.\n\n' +
             (otherStore ? 'It was saved for delivery to ' + e.zip + '; I matched it to the store that delivers to ' + state.zip + '.\n\n' : '') +
+            (e.event ? 'Event: ' + require('./basket-event.js').text(e.event) + '\n\n' : '') +
             kept.map(SB.lineText).join('\n') + '\n\nProduct total: ' + SB.money(tot) +
             (changes.length ? '\n\nPrices that changed since you saved it:\n' + changes.map(c => '• ' + c).join('\n') : '') +
             sbStockText(short) +

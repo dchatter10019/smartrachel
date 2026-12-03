@@ -31,6 +31,8 @@ Keys:
 "unit_corrections": [{"product":string,"count":number,"unit":"bottles"|"cans"}] — ONLY a CORRECTION: the customer says a count means single bottles/cans and NOT cases/packs ("we need 48 bottles not 48 cases" -> [{"product":"beer","count":48,"unit":"bottles"}]). An ordinary order line ("Prosecco – 24 bottles") is never one.
 "guests": number — the head count the message states ("1000 ppl", "for 80 people", "35-40 guests" -> 40).
 "hours": number — how long the event runs ("2 hours", "4-7 pm" -> 3).
+"event_time": string — the time the EVENT starts, or its start-end range, as clock times ("6-9pm" -> "6:00 PM - 9:00 PM", "starts at 7" -> "7:00 PM", "3 PM-6 PM" -> "3:00 PM - 6:00 PM"); add the time zone only if written. Not a delivery window the customer asks for ("deliver between 1-3pm").
+"budget": {"total":number,"per_person":number} — the event's / order's drinks budget the customer states: a total ("budget is $1,500") or per person ("$35 a person", "6 per person" next to a head count). Never a per-bottle price.
 "drink_rate": {"per_person":number,"per_hour":boolean} — a drinks-per-person rate the customer states. A "consumption rate" or "N drinks per person" with no hour word is for the WHOLE event (per_hour false): "Your consumption rate was approx 1.5 drinks" -> {"per_person":1.5,"per_hour":false}. per_hour true ONLY when the customer says per hour / an hour / hourly.
 "drink_types": ["wine"|"beer"|"seltzer"|"spirits"|"cocktails"|"non_alcoholic"|"mixers"] — the kinds of drinks the customer ASKS to serve or buy in this message. A brand counts as its kind: White Claw / High Noon / Truly = seltzer (never wine), Stella / Yuengling = beer. Stock they already HAVE is not asked for.
 "on_hand": [{"name":string,"qty":number,"unit":string}] — products the customer says they (or their client) ALREADY HAVE and do not need to buy ("they already have 7 cases of White Claw + 15 cases of Yuengling" -> [{"name":"White Claw","qty":7,"unit":"cases"},{"name":"Yuengling","qty":15,"unit":"cases"}]).
@@ -62,7 +64,8 @@ const TOOL = { name: 'facts', description: 'The facts the customer message state
   fees: { type: 'object', properties: { tax_percent: num, tax_exempt: { type: 'boolean' }, service_percent: num, tip_percent: num, tip_amount: num, delivery_fee: num } },
   contact: { type: 'object', properties: { name: { type: 'string' }, phone: { type: 'string' }, email: { type: 'string' } } },
   unit_corrections: { type: 'array', items: { type: 'object', properties: { product: { type: 'string' }, count: num, unit: { type: 'string', enum: ['bottles', 'cans'] } }, required: ['product', 'count', 'unit'] } },
-  guests: num, hours: num,
+  guests: num, hours: num, event_time: { type: 'string' },
+  budget: { type: 'object', properties: { total: num, per_person: num } },
   drink_rate: { type: 'object', properties: { per_person: num, per_hour: { type: 'boolean' } }, required: ['per_person', 'per_hour'] },
   drink_types: { type: 'array', items: { type: 'string', enum: ['wine', 'beer', 'seltzer', 'spirits', 'cocktails', 'non_alcoholic', 'mixers'] } },
   on_hand: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, qty: num, unit: { type: 'string' } }, required: ['name'] } },
