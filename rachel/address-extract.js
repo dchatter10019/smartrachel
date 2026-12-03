@@ -177,8 +177,31 @@ function addressAfterLabel(text) {
     if (z) return z;
     const cs = ls.slice(1).find(x => /^[A-Za-z .'-]{2,30},?\s+[A-Z]{2}\b\.?$/.test(x));
     if (cs) return (ls[0] + ', ' + cs).replace(/\s+/g, ' ').trim();
+    const one = streetCityState(ls[0]);
+    if (one) return one;
   }
   return null;
+}
+
+// One line "<number> <street> <St|Blvd|...>[.,] <City>[,] <State code or full name>" with no zip and maybe no commas ->
+// "2551 Welaunee Blvd, Tallahassee, FL" (the caller geocodes it). Real (F-0348, Dec 2, DC on Claude Code): "Address: 2551
+// Welaunee Blvd. Tallahassee Florida" in an event brief — the code read nothing; only the fact reader's model found it.
+const STATE_NAMES = { alabama: 'AL', alaska: 'AK', arizona: 'AZ', arkansas: 'AR', california: 'CA', colorado: 'CO', connecticut: 'CT',
+  delaware: 'DE', florida: 'FL', georgia: 'GA', hawaii: 'HI', idaho: 'ID', illinois: 'IL', indiana: 'IN', iowa: 'IA', kansas: 'KS',
+  kentucky: 'KY', louisiana: 'LA', maine: 'ME', maryland: 'MD', massachusetts: 'MA', michigan: 'MI', minnesota: 'MN',
+  mississippi: 'MS', missouri: 'MO', montana: 'MT', nebraska: 'NE', nevada: 'NV', 'new hampshire': 'NH', 'new jersey': 'NJ',
+  'new mexico': 'NM', 'new york': 'NY', 'north carolina': 'NC', 'north dakota': 'ND', ohio: 'OH', oklahoma: 'OK', oregon: 'OR',
+  pennsylvania: 'PA', 'rhode island': 'RI', 'south carolina': 'SC', 'south dakota': 'SD', tennessee: 'TN', texas: 'TX', utah: 'UT',
+  vermont: 'VT', virginia: 'VA', washington: 'WA', 'west virginia': 'WV', wisconsin: 'WI', wyoming: 'WY', 'district of columbia': 'DC' };
+function streetCityState(line) {
+  const SFX = '(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Way|Pl|Place|Ct|Court|Pkwy|Parkway|Ter|Terrace|Sq|Square|Hwy|Highway|Cir|Circle|Plaza|Row)';
+  const ST = '(' + Object.keys(STATE_NAMES).sort((a, b) => b.length - a.length).join('|') + '|[A-Z]{2})';
+  const m = String(line || '').replace(/\s+/g, ' ').trim()
+    .match(new RegExp('^(\\d{1,6}[A-Za-z]?\\s+(?:[A-Za-z0-9\'.-]+\\s+){0,4}?' + SFX + ')\\.?,?\\s+((?:[A-Z][A-Za-z.\'-]+\\s+){0,2}[A-Z][A-Za-z.\'-]+),?\\s+' + ST + '\\.?$', 'i'));
+  if (!m) return null;
+  const code = STATE_NAMES[m[3].toLowerCase()] || (Object.values(STATE_NAMES).includes(m[3]) || m[3] === 'PR' ? m[3] : null);
+  if (!code) return null;
+  return m[1] + ', ' + m[2] + ', ' + code;
 }
 
 
@@ -202,4 +225,4 @@ function zipOf(text) {
   return last;
 }
 
-module.exports = { slackPlain, zipOf, splitAddress, findAddress, findAddressNoZip, formatGeocoded, stripLeadingName, cleanTyped, addressAfterLabel };
+module.exports = { slackPlain, zipOf, splitAddress, findAddress, findAddressNoZip, formatGeocoded, stripLeadingName, cleanTyped, addressAfterLabel, streetCityState };

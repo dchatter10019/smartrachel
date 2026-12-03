@@ -1672,6 +1672,21 @@ async function threadAddressFor(sessionKey) {
 async function knownAddressFor(sessionKey, text, frOpts) {
   const th = await threadAddressFor(sessionKey);
   if (th) return th;
+  // The code's own zip-less readers first (F-0348: "Address: 2551 Welaunee Blvd. Tallahassee Florida" — street, city and the
+  // state written out, no zip, no commas — was found only by the model).
+  try {
+    const AE = require('./address-extract.js');
+    const c = AE.addressAfterLabel(text) || AE.findAddressNoZip(text);
+    if (c && !/\b\d{5}\b/.test(c)) {
+      const g = await geocodeAddress(c).catch(() => null);
+      if (g && g.zip) {
+        const out = /\b\d{5}\b/.test(g.formatted || '') ? g.formatted : c + ' ' + g.zip;
+        console.log('[addr] zip-less address read in code: ' + JSON.stringify(c) + ' -> ' + JSON.stringify(out));
+        return out;
+      }
+      console.log('[addr] zip-less address read in code ' + JSON.stringify(c) + ' did not geocode — the model\'s reading next');
+    }
+  } catch (e) { console.log('[addr] zip-less code reader failed: ' + e.message); }
   try {
     const FR = require('./fact-reader.js');
     const a = ((await FR.factsFor(text, frOpts || {})) || {}).delivery_address;

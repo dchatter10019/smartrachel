@@ -1,0 +1,16 @@
+name: fix-f-0348-labeled-address-state-name
+# F-0348 (Dec 2, DC on Claude Code via rachel_chat): an event brief with "Address: 2551 Welaunee Blvd. Tallahassee Florida"
+# (no zip, no commas, the state written out) — the code's address readers found nothing and only the fact reader's model
+# reading saved it ("[fact-reader] code MISSED delivery_address"). The code now reads a labeled street + city + state
+# (code or full name) itself and geocodes it.
+tags: [address]
+format: plain
+turns:
+  - send: reset
+  - send: "can you create a menu?\nName of Event: Williams Holiday Party\nType of Event: Corporate Holiday\nAddress: 2551 Welaunee Blvd. Tallahassee Florida\nDate: 12/5/26\nHours: 3.5hr (event starts at 4pm)\nGuests: 90\nMichelob Ultra bottles (24 case)\nHeineken (24 case)"
+    expect: {contains: ["21"]}
+  - send: "yes"
+    expect:
+      matches: "(?i)2551 Welaunee|32308"
+      log_contains: ["zip-less address read in code"]
+      log_not_contains: ["code MISSED delivery_address"]
