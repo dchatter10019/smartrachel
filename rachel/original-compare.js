@@ -40,6 +40,18 @@ function fieldLine(part) {
   return null;   // "Tito's: 3 bottles" stays a product line
 }
 
+// "*Ketel One:* 3 × 1L bottles" / "Prosecco: 5 × 750 mL bottles" / "Tito's: 3 bottles" — a product label, a colon, then the
+// count (and size). Dec 3, DC on Slack: read as ONE litre of "Ketel One:* 3 × 1L bottles" (-> 2 x 750 mL for 3 L asked) and the
+// Prosecco line as a product named "bottles 750mL". -> "3 x Ketel One 1L".
+function labelCount(t) {
+  const s = String(t || '').replace(/^[*_~`\s]+/, '');
+  const m = s.match(/^([^:\d][^:]{0,60}?)\s*[*_~`]*\s*:\s*[*_~`]*\s*(\d{1,4})\s*(?:[x×]\s*)?(?:(\d+(?:\.\d+)?)\s*(ml|l|lt|ltr|liters?|litres?|oz)\b\.?\s*)?(?:btls?|bottles?|bts?|cans?)?\.?\s*[*_~`]*\s*$/i);
+  if (!m || !/[a-z]/i.test(m[1])) return t;
+  const fl = fieldLine(s); if (fl && fl.skip) return t;   // "Guests: 40" is a brief field, not 40 x Guests
+  const size = m[3] ? m[3] + (/^l/i.test(m[4]) ? 'L' : m[4].toLowerCase() === 'oz' ? ' oz' : 'ml') : '';
+  return m[2] + ' x ' + m[1].replace(/[*_~`]+/g, '').trim() + (size ? ' ' + size : '');
+}
+
 function parseRequest(text, onHand) {
   const out = [];
   for (const raw of String(text || '').replace(/\r/g, '').split('\n')) {
@@ -51,7 +63,10 @@ function parseRequest(text, onHand) {
     if (!m) continue;
     const fl = fieldLine(m[1]);
     if (fl && fl.skip) continue;
-    if (fl && fl.keep) m[1] = fl.keep;
+    // "*Prosecco:* 5 × 750 mL bottles" = 5 x Prosecco 750ml (a drink label otherwise keeps only its value: "Wine: Josh Chardonnay")
+    const lc = labelCount(m[1]);
+    if (lc !== m[1]) m[1] = lc;
+    else if (fl && fl.keep) m[1] = fl.keep;
     m[1] = m[1].replace(/^[*_~`]+|[*_~`]+$/g, '').trim();   // Slack bold / italics around the whole line (Nov 25)
     if (!m[1]) continue;
     for (let part of m[1].split(/\s\+\s/)) {
@@ -302,10 +317,12 @@ function cleanPastedLine(line0) {
 }
 
 function namedFromListLine(line0) {
-  let line = cleanPastedLine(String(line0 || '').trim().replace(/^\s*[-•*·]\s*/, '')), m;
+  let line = cleanPastedLine(labelCount(String(line0 || '').trim().replace(/^\s*[-•·◦▪]\ufe0e?\s*/, ''))), m;
   // a count in brackets at the end: "Josh Cabernet (2 cases)" = 2 cases (was 1 case of "Josh Cabernet 2")
   line = line.replace(/^(.*[a-z].*?)\s*\((\d{1,4})\s*(cases?|btls?|bottles?|bts?|cans?)\)\s*$/i, '$1 $2 $3');
-  if ((m = line.match(/^(\d{1,4})\s+(\d+(?:\.\d+)?\s*(?:ml|l|lt|oz))\s+(?:btls?|bts?|bottles?|cans?)\.?\s+(?:of\s+)?(.+)$/i))) line = m[1] + ' x ' + m[3] + ' ' + m[2].replace(/\s+/g, '');   // "3 1L btls of Bourbon"
+  // "24 pack of Stella" = ONE 24-pack (was 24 x "pack of Stella")
+  if ((m = line.match(/^(\d{1,3})\s*-?\s*(?:pack|pk)\s+(?:of\s+)?(.+)$/i))) line = '1 x ' + m[2] + ' ' + m[1] + '-pack';
+  else if ((m = line.match(/^(\d{1,4})\s+(\d+(?:\.\d+)?\s*(?:ml|l|lt|oz))\s+(?:btls?|bts?|bottles?|cans?)\.?\s+(?:of\s+)?(.+)$/i))) line = m[1] + ' x ' + m[3] + ' ' + m[2].replace(/\s+/g, '');   // "3 1L btls of Bourbon"
   else if ((m = line.match(/^(\d{1,4}|a|an|one)\s+(cases?)\s+(?:of\s+)?(.+)$/i))) line = (/^\d/.test(m[1]) ? m[1] : 1) + ' x ' + m[3] + ' case';
   else if ((m = line.match(/^(\d{1,4})\s*(?:[x×]\s*)?(?!\d|ml\b|l\b|oz\b|pk\b|pack)(.+)$/i)) && !/^\s*(?:ml|l|oz|liters?|litres?)\b/i.test(m[2])) line = m[1] + ' x ' + m[2].replace(/^\s*(?:bottles?|btls?|bts?|cans?)\.?\s+of\s+/i, '');
   else if ((m = line.match(/^(.+?)\s*[x×]\s*(\d{1,4})\s*$/i))) line = m[2] + ' x ' + m[1];
@@ -366,4 +383,4 @@ function reconcileNamed(namedProducts, text) {
   return log;
 }
 
-module.exports = { notAProductLine, cleanPastedLine, reconcileNamed, namedFromRow, namedFromListLine, parseRequest, compare, render, reply, isCompareAsk, isApplyAsk, requestNotes, applyNotBoth };
+module.exports = { labelCount, notAProductLine, cleanPastedLine, reconcileNamed, namedFromRow, namedFromListLine, parseRequest, compare, render, reply, isCompareAsk, isApplyAsk, requestNotes, applyNotBoth };

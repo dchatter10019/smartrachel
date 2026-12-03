@@ -1705,12 +1705,13 @@ async function buildPackage(iv) {
         // The SAME bottle in another size (a wine / spirit / liqueur): that bottle, enough of them for the volume asked,
         // said. Real (Nov 17, DC on Slack, Gen2Fund Boston): "(1) RumChata Liqueur 1.75L" was UNAVAILABLE with RumChata
         // Original 750 mL on the shelf; the cart then got it at 1x (750 mL for 1.75 L) and Rachel offered the Limón.
-        // Quantity = the asked volume / the bottle, rounded (1.75 L -> 2 x 750 mL). Packs and minis never.
+        // Quantity = enough bottles to cover the asked volume (Dec 3, DC: "offer more of the smaller size to cover the quantities";
+        // was rounded: 3 x 1 L -> 2 x 750 mL). Packs and minis never.
         if (reqSizeNorm !== foundSizeNorm && (catN === 'wine' || catN === 'spirits')) {
           var mlOf = function (t) { var m = String(t || '').toLowerCase().match(/(\d+(?:\.\d+)?)\s*(ml|l|liter|litre)\b/); return m ? (/^m/.test(m[2]) ? +m[1] : +m[1] * 1000) : 0; };
           var askMl = mlOf(requestedSizeMatch[0]);
           var bwZ = PM.brandWords(reqForFit);
-          var sameProd = function (p) { return p && !isMini(p) && altSane(p) && !PM.packCount(p.name) && !PM.fit(reqForFit, p).missing.filter(function (w) { return bwZ.indexOf(w) >= 0; }).length && mlOf((p.sizeStr || '') + ' ' + p.name) > 0; };
+          var sameProd = function (p) { return p && !isMini(p) && (altSane(p) || bwZ.length > 0) && !PM.packCount(p.name) && !PM.fit(reqForFit, p).missing.filter(function (w) { return bwZ.indexOf(w) >= 0; }).length && mlOf((p.sizeStr || '') + ' ' + p.name) > 0; };
           // "only 750 mL or above" (Nov 25, DC on Slack): never the same bottle in a smaller size — the line is not carried
           if (askMl > 0 && sameProd(best) && minBottleMl > 0 && mlOf((best.sizeStr || '') + ' ' + best.name) < minBottleMl - 10 && !(found || []).some(function (p) { return sameProd(p) && mlOf((p.sizeStr || '') + ' ' + p.name) >= minBottleMl - 10; })) {
             console.log('[buildPackage] size: ' + JSON.stringify(np.name) + ' — ' + requestedSizeMatch[0] + ' not carried and the customer asked for ' + minBottleMl + ' mL or larger: the smaller ' + best.name + ' NOT used');
@@ -1792,7 +1793,7 @@ async function buildPackage(iv) {
         } else console.log('[buildPackage] volume: '+JSON.stringify(np.name)+' asked '+np.volume_ml+' mL; '+best.name+' has no readable size — qty '+qty+' kept (flagged)');
       }
       if (np._sizeTo) {   // the same bottle in another size (size-mismatch block above): the asked volume, rounded
-        var zT=np._sizeTo, q6=Math.max(1,Math.round(qty*zT.askMl/zT.unitMl));
+        var zT=np._sizeTo, q6=Math.max(1,Math.ceil(qty*zT.askMl/zT.unitMl-0.02));   // enough to COVER the asked volume (DC, Dec 3: 3 x 1 L -> 4 x 750 mL, never short; 1.75 L -> 3 x 750 mL)
         var fmtL=function(ml){ return ml>=1000 ? (Math.round(ml/10)/100)+' L' : Math.round(ml)+' mL'; };
         nearNote=zT.asked.replace(/\s+/g,'')+' isn\'t carried — '+q6+' x '+fmtL(zT.unitMl)+' ('+fmtL(q6*zT.unitMl)+') for the '+fmtL(qty*zT.askMl)+' asked';
         console.log('[buildPackage] size: '+qty+' x '+JSON.stringify(np.name)+' = '+Math.round(qty*zT.askMl)+' mL -> '+q6+' x '+best.name);
@@ -1801,6 +1802,9 @@ async function buildPackage(iv) {
       if (typeof packNote==='string' && packNote) vd.note=vd.note.replace(/\d+-pack, not \d+/, packNote);
       // a beer STYLE line's pick is the style asked ("Beer" -> a stout for "stout or porter" was shown as "not an exact match — this is stout", Nov 21)
       if (np._styleLine && !altNote && vd.kind!=='exact') { console.log('[buildPackage] style line '+JSON.stringify(np.label||np.name)+' -> '+best.name+' — exact (the style asked)'); vd={kind:'exact'}; }
+      // The stand-in search found the product itself ("Hendricks 1L" -> Hendrick's Gin - 1 L: the first search needs the apostrophe):
+      // exact, never "Hendricks 1L isn't in stock here" next to it (Dec 3, DC on Slack).
+      if (altNote && vd.kind==='exact' && !PM.fit(reqForFit,best).missing.length) { console.log('[buildPackage] stand-in for '+JSON.stringify(np.name)+' IS the product asked ('+best.name+') — exact, no "not in stock" note'); altNote=''; }
       var match=altNote ? {kind:'alternative',asked:np.name,note:altNote+(vd.note&&/packs here/.test(vd.note)?'; '+packNote:'')} : vd.kind==='exact' ? {kind:'exact'} : {kind:'closest',asked:np.name,note:vd.note};
       if (nearNote && match.kind==='exact') match={kind:'closest',asked:np.name,note:nearNote};
       else if (nearNote && /isn't carried — \d+ x/.test(nearNote) && match.kind==='closest') match.note=nearNote+(match.note&&match.note.indexOf(nearNote)<0?'; '+match.note:'');

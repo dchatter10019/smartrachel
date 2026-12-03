@@ -20,7 +20,7 @@ const np = products.map(name => ({ name }));
 C.reconcileNamed(np, msg);
 eq('nothing re-added to the LLM list', np.length, 8);
 eq('drink label keeps its value; known field skipped; unknown label kept',
-  C.parseRequest("- Wine: Josh Chardonnay\n- Client: Acme\n- **Guests:** 40\n- Tito's: 3 bottles\n- Beer:").map(r => r.text), ['Josh Chardonnay', "Tito's: 3 bottles"]);
+  C.parseRequest("- Wine: Josh Chardonnay\n- Client: Acme\n- **Guests:** 40\n- Tito's: 3 bottles\n- Beer:").map(r => r.text), ['Josh Chardonnay', "3 x Tito's"]);   // Dec 3: a label + count is that count
 fs.writeFileSync(path.join(dir, 'stock-placeholder-stores.json'), JSON.stringify({ storeA: 10 }));
 eq('a placeholder count is unknown even on a row read before the store was flagged', S.inv({ inventory: 10, establishmentId: 'storeA' }), null);
 eq('0 at a placeholder store is still out of stock', S.inv({ inventory: 0, establishmentId: 'storeA' }), 0);

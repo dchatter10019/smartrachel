@@ -1,0 +1,20 @@
+name: slack-list-liter-counts
+# Dec 3 (DC on Slack, 60 E 42nd St 10165): "*Ketel One:* 3 × 1L bottles" was read as one litre (2 x 750 mL for 3 L asked), the
+# Prosecco line added a fake "bottles 750mL" product, "Sancerre" became a Gavi, "Bordeaux" an Israeli red blend. A size the store
+# lacks is covered with MORE of the smaller bottle (DC: "offer more of the smaller size to cover the quantities").
+# Plain = email / WhatsApp / rachel_chat (rule 8); Slack shares /chat and the bold labels are in the message.
+tags: [list]
+format: plain
+turns:
+  - send: reset
+  - send: "hi"
+    expect: {matches: "(?i)21"}
+  - send: "yes"
+  - send: "60 E 42nd St, 10th floor, New York, NY 10165"
+    expect: {matches: "(?i)delivering to"}
+  - send: "·              *Ketel One:* 3 × 1L bottles\n·              *Woodford :* 3 × 1L bottles\n·              *Hendricks:* 2 × 1L bottles\n• *St-Germain:* 1 × 750 mL bottle\n• *Campari:* 1 × 1L bottle\n·              *Carpano Antica Sweet vermouth:* 1 × 1L bottle\nBeer / Wine\n• 4 btls of Bordeaux\n• 4 btls of Sancerre\n• 24 pack of Brooklyn Lager\n• 24 pack of Stella\n• *Prosecco:* 5 × 750 mL bottles"
+    expect:
+      contains: ["Marie du Lac Sancerre", "5x Ruffino Prosecco", "2x Campari - 750 ML"]
+      matches: "(?:3x Ketel One Vodka - 1 L|4x Ketel One Vodka - 750 ML)"
+      not_contains: ["Binyamina", "bottles 750mL", "Gavi", "Beer / Wine", "Hendricks 1L isn't", "you didn't give a quantity"]
+      log_not_contains: ["is an amount (1000 mL), not a count", "was missing from the list — added {\"name\":\"bottles 750mL\""]

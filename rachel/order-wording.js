@@ -71,7 +71,7 @@ function listItems(message, opts) {
     if (/\bcases?\b/i.test(OC.cleanPastedLine(l))) return null;
     if (np.category === 'mixer' && !require('./mixers.js').MIXERS.some(x => x.re.test(np.name)) && !/\b(?:ice|water|juice|soda|syrup|bitters|limes?|lemons?|oranges?|tonic|mixers?|garnish|olives?|cherries|cups?|napkins?|puree|purée|grenadine|agave|sour)\b/i.test(np.name)) return null;
     // no count of its own: no leading "2 x" / "2 btls", no trailing "x2" / "5 btls" / "1 case"
-    if (!/^\s*(?:[-•*·]\s*)?\d{1,4}\s*(?:x|×|btls?|bottles?|cans?|cases?)?\s+\S|[x×]\s?\d{1,4}\s*$|\s\d{1,4}\s*(?:btls?|bottles?|cans?)\.?\s*$/i.test(OC.cleanPastedLine(l.replace(/[*_~`]+/g, ' ')).trim())) uncounted++;   // Slack italics around the line ("x 36_") hid the count (Dec 1)
+    if (!/^\s*(?:[-•*·]\s*)?\d{1,4}\s*(?:x|×|btls?|bottles?|cans?|cases?)?\s+\S|[x×]\s?\d{1,4}\s*$|\s\d{1,4}\s*(?:btls?|bottles?|cans?)\.?\s*$/i.test(OC.cleanPastedLine(OC.labelCount(l.replace(/[*_~`]+/g, ' ').replace(/^\s*[-•·◦▪]\ufe0e?\s*/, '').trim())).trim())) uncounted++;   // "Ketel One: 3 × 1L bottles" is counted (Dec 3)   // Slack italics around the line ("x 36_") hid the count (Dec 1)
     delete np.case_bottles;
     named.push(np);
   }

@@ -1508,6 +1508,20 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   only a row with that exact name is added ([catalog-search] ... found searching "..."). Live check: all 62 saved lines found.
   qa/unit/catalog-name-search.test.js.
 
+- Slack "Label: N × size" lists + size cover + wine kind / appellation (Dec 3, DC on Slack, 60 E 42nd St 10165), every channel.
+  "*Ketel One:* 3 × 1L bottles" was read as ONE litre (-> 2 x 750 mL with Ketel One 1 L on the shelf), "*Prosecco:* 5 × 750 mL
+  bottles" became a product "bottles 750mL" (UNAVAILABLE + a pending stand-in), the list was said to have "no quantities", and
+  "Beer / Wine" was "I haven't done this one yet". original-compare.js labelCount ("<label>: N [x] [size] [bottles]" -> "N x <label>
+  <size>"; never a brief field "Guests: 40") in parseRequest + namedFromListLine; "24 pack of Stella" = 1 x Stella 24-pack;
+  order-wording counts those lines; instructions.js CAT_HEAD ("Beer / Wine", "Spirits & Mixers"). A size not carried is COVERED
+  with the same bottle in a smaller size, rounded UP (DC: "offer more of the smaller size to cover the quantities"; 3 x 1 L -> 4 x
+  750 mL, 1.75 L -> 3 x 750 mL; was rounded: 2), also when the line's category guess differs (Campari filed as wine). product-match
+  fit: a colour / "wine" word the product already is (drink-type.js on name + varietal + region) is not missing ("Sancerre White
+  Wine" -> La Scolca Gavi "White Label" over Marie du Lac Sancerre), and an appellation asked alone is the REGION / appellation,
+  never the grape field (Binyamina The Cave, Israel, varietal "Bordeaux Blend", was the Bordeaux). A stand-in search that finds the
+  product itself (Hendrick's for "Hendricks 1L") is exact, no "isn't in stock" note. Scenario 214 (154: 3 x RumChata 750 for 1.75 L),
+  qa/unit/slack-list-dec3.test.js.
+
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days
   so PDFs sent before Oct 15 still open (ask DC first; nginx).

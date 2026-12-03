@@ -82,9 +82,22 @@ function fit(request, product) {
   // Cru Bordeaux" is Chateau Lamour Saint Emilion Grand Cru - 750 ML (region Bordeaux). Real (Nov 13-14, Sean): it was "not an
   // exact match" and Château La Plaige Bordeaux was offered. Only when every other distinctive word is on the name.
   const descr = ' ' + words([product && product.region, product && product.appellation, product && product.varietal, product && product.country].filter(Boolean).join(' ')).join(' ') + ' ';
-  const inDescr = w => descr.trim() && descr.includes(' ' + w + ' ');
+  // An appellation asked by itself ("Bordeaux", "Sancerre") is the wine's REGION / appellation, never its grape field: Binyamina The
+  // Cave (Israel) has varietal "Bordeaux Blend" (Dec 3, DC on Slack: picked for "4 btls of Bordeaux").
+  let app = ''; try { app = require('./drink-type.js').styleWordOf({ name: Array.isArray(request) ? request.join(' ') : String(request || '') }) || ''; } catch (e) {}
+  const regionD = ' ' + words([product && product.region, product && product.appellation].filter(Boolean).join(' ')).join(' ') + ' ';
+  const inDescr = w => descr.trim() && (app && w === app ? regionD : descr).includes(' ' + w + ' ');
+  const appInRegion = w => app && w === app && regionD.includes(' ' + w + ' ');
   const descrImplied = distinct.some(w => !has(w) && inDescr(w)) && distinct.some(w => has(w) && !SPIRIT_TYPE.has(w)) && distinct.every(w => has(w) || inDescr(w) || SPIRIT_TYPE.has(w));
-  const missing = distinct.filter(w => !has(w) && !(SPIRIT_TYPE.has(w) && typeImplied) && !(PLAIN_BEER.has(w) && plainImplied) && !(descrImplied && inDescr(w)));
+  // A colour / kind word the product already IS: "Sancerre White Wine" is Marie du Lac Sancerre (a white), "Bordeaux Red Wine" is
+  // Mouton Cadet Bordeaux Rouge. Dec 3 (DC on Slack, 10165): "white" sent the Sancerre line to La Scolca Gavi "White Label",
+  // and "red" put Binyamina The Cave "Red" Blend (Israel) on the Bordeaux line. Only when a non-kind word is on the product too.
+  let kindOf = '';
+  try { kindOf = require('./drink-type.js').typeOf({ name: [product && product.name, product && product.varietal, product && product.region].filter(Boolean).join(' ') }) || ''; } catch (e) {}
+  const KIND = { red: 'red', white: 'white', rose: 'rose', sparkling: 'sparkling', wine: 'wine' };
+  const kindImplied = w => KIND[w] && kindOf && !/^spirit/.test(kindOf) && (w === 'wine' ? ['red', 'white', 'rose', 'sparkling'].includes(kindOf) : kindOf === w) &&
+    distinct.some(x => !KIND[x] && (has(x) || inDescr(x)));
+  const missing = distinct.filter(w => !has(w) && !(SPIRIT_TYPE.has(w) && typeImplied) && !(PLAIN_BEER.has(w) && plainImplied) && !(descrImplied && inDescr(w)) && !kindImplied(w) && !appInRegion(w));
   const reqSet = new Set(req);
   const extra = CHANGERS.filter(w => pn.includes(' ' + w + ' ') && !reqSet.has(w));
   const want = packCount(request), got = packCount((product && product.name) + ' ' + (product && (product.sizeStr || product.size) || ''));

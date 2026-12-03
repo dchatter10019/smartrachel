@@ -13,7 +13,7 @@ turns:
     expect:
       contains: ["RumChata Original", "Michelob Ultra", "Budweiser"]
       not_contains: ["RumChata Liqueur 1.75L isn't available", "Limón"]
-      matches: "2x RumChata Original Cream Liqueur"
+      matches: "3x RumChata Original Cream Liqueur"   # Dec 3 (DC): enough 750s to COVER 1.75 L
       log_contains: ["[buildPackage] size: \"RumChata Liqueur 1.75L\""]
   - send: "also change 1x Budweiser 18 x 12 OZ Cans — $19.99 ea = $19.99 to 1x Budweiser 24 x 12 OZ Cans"   # Nov 27: the 30 and 36 packs left the 02110 catalog
     expect:
@@ -22,5 +22,5 @@ turns:
       log_not_contains: ["[confirm-substitute] line replaced: \"Michelob Ultra"]
   - send: "show me the basket"
     expect:
-      contains: ["2x Michelob Ultra 30 x 12 OZ Cans", "1x Budweiser 24 x 12 OZ Cans", "2x RumChata Original"]
+      contains: ["2x Michelob Ultra 30 x 12 OZ Cans", "1x Budweiser 24 x 12 OZ Cans", "3x RumChata Original"]
       not_contains: ["Budweiser 18 x 12 OZ Cans"]

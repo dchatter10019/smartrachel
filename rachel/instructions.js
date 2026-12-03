@@ -59,7 +59,10 @@ function splitInstructions(message) {
   // A short label line ending in ":" ("_Liquor Order:_", "Wine:", "Beer:") is a section heading, never a task (Dec 1, DC on Slack:
   // "I haven't done this one yet: • _Liquor Order:_").
   const LABEL = /^[\s_*~`]*[A-Za-z][A-Za-z0-9 &'’\/-]{0,40}:[\s_*~`]*$/;
-  const kept = lines.filter((l, i) => !FWD.test(l) && !INTRO.test(l) && !LABEL.test(l) && !(i === lastI && /^[A-Z][a-z]{1,20}[.!]?$/.test(l))
+  // A category heading with no colon ("Beer / Wine", "Spirits & Mixers"; Dec 3, DC on Slack: "I haven't done these yet: • Beer / Wine").
+  const CW = '(?:beers?|wines?|spirits?|liquors?|liqueurs?|mixers?|cocktails?|seltzers?|hard seltzers?|bubbles|sparkling|champagne|non-alcoholic|na|n/a|ready to drink|rtd)';
+  const CAT_HEAD = new RegExp('^[\\s_*~`]*' + CW + '(?:\\s*(?:/|&|\\+|,|and)\\s*' + CW + ')*[\\s_*~`:]*$', 'i');
+  const kept = lines.filter((l, i) => !FWD.test(l) && !INTRO.test(l) && !LABEL.test(l) && !CAT_HEAD.test(l) && !(i === lastI && /^[A-Z][a-z]{1,20}[.!]?$/.test(l))
     && !(/^(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)[a-z]*\.?,?\s+\d{1,2}\/\d{1,2}\b/i.test(l)
       && !l.replace(/^\S+\s+\d{1,2}\/\d{1,2}(?:\/\d{2,4})?/, '').toLowerCase().replace(/\d+\s*(?:am|pm)\b|\b(?:am|pm|et|est|edt|pt|pst|pdt|ct|cst|mt|to)\b/g, '').replace(/[^a-z]/g, ''))
     && !/:\s*$/.test(l) && !isHeading(l) && !(/^(?:we|i|it|this|that|because|since|as|so|they|there)\b/i.test(l) && !REQ.test(l.replace(/^(?:we|i)\s+(?:have|had)\b/i, ''))));
