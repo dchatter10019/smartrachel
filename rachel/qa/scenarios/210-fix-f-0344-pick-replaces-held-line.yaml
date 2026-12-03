@@ -1,0 +1,22 @@
+name: fix-f-0344-pick-replaces-held-line
+tags: [ux]
+# F-0344 (Dec 2 nightly, pick-plus-question): "Instead of the Bacardi I'd like a higher end bourbon, same 5 bottles — show
+# me a few options" kept the 5x Bacardi (to be replaced by the pick), but the pick "Buffalo Trace ... looks good. Do you have
+# Casamigos Blanco?" was read by the edit reader as an ADD, so the basket ended with BOTH the Bacardi and the bourbon.
+# The pick on the next message replaces the line the customer asked to replace, at its 5 bottles.
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "425 W 53rd St, New York, NY 10019"
+    expect: {contains: ["10019"]}
+  - send: "I need 5 Bacardi Superior White Rum 750ml and 4 Patron Silver 750ml"
+    expect: {contains: ["Bacardi", "Patr"]}
+  - send: "Instead of the Bacardi I'd like a higher end bourbon, same 5 bottles — show me a few options"
+    # the code remembers the Bacardi line is to be replaced by the next pick
+    expect: {matches: "^\\s*2[.)] .*\\$", log_contains: ["[edit-reader] held for the next pick: Bacardi"]}
+    capture: listed_partial
+  - send: "{pick_full} looks good. Do you have Casamigos Blanco?"
+    expect:
+      contains: ["Casamigos"]
+  - send: "show my basket"
+    expect: {matches: "(?i)\\b5\\s*x?\\b[^\\n]*{pick_re}", contains: ["Patr"], not_contains: ["Bacardi"]}

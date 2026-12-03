@@ -210,6 +210,9 @@ function validate(reading, basket, message, ctx) {
     // the Buffalo Trace picked next went in at 1x. Only when the reading adds nothing that could be its replacement.
     if (kind === 'remove' && !(reading.ops || []).some(x => x && x.op === 'add') && wantsReplaced(message, basket[index])) {
       console.log('[edit-reader] remove L' + o.line + ' NOT applied - customer wants it replaced (' + basket[index].name + ')');
+      // remembered for the NEXT message: a pick read as an ADD replaces this line (F-0344, below)
+      reading.heldReplace = { name: basket[index].name, qty: parseInt(basket[index].qty || basket[index].quantity || 0, 10) || null };
+      console.log('[edit-reader] held for the next pick: ' + basket[index].name + ' (to be replaced)');
       continue;
     }
     // "let's go with Tito's Handmade Vodka 750ml" with 3x Grey Goose in the cart is a SWITCH the add-item route makes (it replaces
@@ -243,6 +246,23 @@ function validate(reading, basket, message, ctx) {
     }
     if (kind === 'set_qty' && index >= 0 && qty === parseInt(basket[index].qty || basket[index].quantity || 0, 10)) { console.log('[edit-reader] set_qty L' + o.line + ' to ' + qty + ' skipped — already ' + qty); continue; }
     ops.push({ op: kind, index, item: index >= 0 ? basket[index] : null, product, qty });
+  }
+  // The line the customer asked to replace last message ("Instead of the Bacardi ... show me a few options") is replaced by
+  // the pick now, even when the model read the pick as an ADD (F-0344, Dec 2 nightly pick-plus-question: Buffalo Trace went in
+  // as a new line and the 5x Bacardi stayed). Only one add, no replace in the reading, the held line still in the basket and
+  // no add word ("also", "too", "as well", "another", "in addition").
+  const held = ctx && ctx.heldReplace;
+  if (held && held.name && (!held.at || Date.now() - held.at < 30 * 60 * 1000)) {
+    const adds = ops.filter(x => x.op === 'add'), hi = basket.findIndex(b => nz(b.name) === nz(held.name));
+    if (adds.length === 1 && !ops.some(x => x.op === 'replace' || (x.index === hi && hi >= 0)) && hi >= 0 && nz(adds[0].product.name) !== nz(held.name)
+        && !/\b(?:also|too|as\s+well|another|in\s+addition|additionally|plus|keep\s+(?:the|both))\b/i.test(String(message || ''))) {
+      const a = adds[0];
+      a.op = 'replace'; a.index = hi; a.item = basket[hi];
+      if (a.qty === 0) a.qty = null;
+      console.log('[edit-reader] add of ' + a.product.name + ' -> replaces the held line ' + basket[hi].name + ' (the customer asked to replace it last message)');
+    } else if (adds.length) {
+      console.log('[edit-reader] held line ' + held.name + ' NOT replaced by the add — ' + (hi < 0 ? 'no longer in the basket' : adds.length > 1 ? 'more than one add' : ops.some(x => x.op === 'replace') ? 'the reading replaces a line itself' : 'the message adds (also / too / another)'));
+    }
   }
   return { ok: true, ops };
 }

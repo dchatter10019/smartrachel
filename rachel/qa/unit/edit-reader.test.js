@@ -41,5 +41,17 @@ ok('units on a line that is not a pack: rejected', !ER.validate({ ops: [{ op: 'u
     ER.validate({ ops: [{ op: 'remove', line: 1 }], shown: [] }, bac, 'drop the Bacardi, and switch the Patron to Casamigos').ops.length === 1);
   ok('A: the reading adds a replacement -> the remove stands', ER.validate({ ops: [{ op: 'remove', line: 1 }, { op: 'add', product: 1, qty: 5 }], shown: [{ name: 'Buffalo Trace Kentucky Straight Bourbon - 750 ML', price: 40.69 }] }, bac, 'Instead of the Bacardi, add 5 Buffalo Trace').ops.some(o => o.op === 'remove'));
   ok('A: a type word alone is not the line ("instead of white rum ...")', !ER.wantsReplaced('instead of white rum I want vodka. remove the Bacardi', bac[0]));
+  // F-0344 (Dec 2 nightly): the kept line is remembered, and the next message's pick read as an ADD replaces it.
+  const rdH = { ops: [{ op: 'remove', line: 1 }], shown: [] };
+  ER.validate(rdH, bac, msgA);
+  ok('F-0344: the kept line is held for the next pick', rdH.heldReplace && rdH.heldReplace.name.startsWith('Bacardi') && rdH.heldReplace.qty === 5);
+  const bt = [{ name: 'Buffalo Trace Kentucky Straight Bourbon - 750 ML', price: 40.69 }];
+  const vH = ER.validate({ ops: [{ op: 'add', product: 1, qty: 5 }], shown: bt }, bac, 'Buffalo Trace Kentucky Straight Bourbon looks good. Do you have Casamigos Blanco?', { heldReplace: Object.assign({ at: Date.now() }, rdH.heldReplace) });
+  ok('F-0344: the pick read as an add replaces the held Bacardi line', vH.ok && vH.ops.length === 1 && vH.ops[0].op === 'replace' && vH.ops[0].item.name.startsWith('Bacardi') && vH.ops[0].qty === 5);
+  const vH2 = ER.validate({ ops: [{ op: 'add', product: 1, qty: 5 }], shown: bt }, bac, 'add 5 Buffalo Trace as well', { heldReplace: Object.assign({ at: Date.now() }, rdH.heldReplace) });
+  ok('F-0344: "as well" keeps it an add', vH2.ok && vH2.ops[0].op === 'add');
+  const vH3 = ER.validate({ ops: [{ op: 'add', product: 1, qty: 5 }], shown: bt }, bac, 'Buffalo Trace looks good', { heldReplace: { name: 'Bacardi Superior White Rum 750ML', qty: 5, at: Date.now() - 31 * 60 * 1000 } });
+  ok('F-0344: a hold older than 30 min is not used', vH3.ok && vH3.ops[0].op === 'add');
+  ok('F-0344: no hold = an add stays an add', ER.validate({ ops: [{ op: 'add', product: 1, qty: 5 }], shown: bt }, bac, 'Buffalo Trace looks good').ops[0].op === 'add');
 }
 if (failed) { console.log(failed + ' failed'); process.exit(1); }

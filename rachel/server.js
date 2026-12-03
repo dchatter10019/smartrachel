@@ -4681,7 +4681,10 @@ app.post('/chat', async (req, res) => {
       const ctxR = erCtx();
       const rd = ctxR.basket.length ? await ER.read(message, ctxR).catch(() => null) : null;
       if (rd) { try { rd.onHandModel = (((await FR.factsFor(message, { qa: isQA }).catch(() => null)) || {}).on_hand) || null; } catch (e) {} }
-      const v = rd ? ER.validate(rd, ctxR.basket, message, { lastReply: ctxR.lastReply }) : null;
+      const v = rd ? ER.validate(rd, ctxR.basket, message, { lastReply: ctxR.lastReply, heldReplace: state.heldReplace }) : null;
+      // a line kept to be replaced lives for the NEXT message only (F-0344)
+      if (state.heldReplace && !(rd && rd.heldReplace)) console.log('[edit-reader] held line ' + state.heldReplace.name + ' released (one message only)');
+      state.heldReplace = rd && rd.heldReplace ? Object.assign({}, rd.heldReplace, { at: Date.now() }) : null;
       if (rd && !v.ok) console.log('[edit-reader] reading NOT used — ' + v.why + ' — the code\'s readers decide');
       // "They already have 7 cases of White Claw + 15 cases of Yuengling, so remove these" (Nov 25, DC on Slack): the removals of
       // lines they did NOT name were refused (on-hand.js removalAllowed). Said in code — the model claimed "both beers removed".
