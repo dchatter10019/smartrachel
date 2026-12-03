@@ -3205,12 +3205,12 @@ app.post('/chat', async (req, res) => {
           console.log('[age] request carried with the yes, held for after the address: ' + JSON.stringify(rest).slice(0, 80));
           const thA = state.step === 'addr_new' && !require('./address-extract.js').findAddress(state.pendingIntent) ? await knownAddressFor(sessionKey, state.pendingIntent, { qa: isQA }) : null;
           if (thA) state.pendingIntent = state.pendingIntent + '\nAddress: ' + thA;
-          else if (state.step === 'addr_new' && !require('./address-extract.js').findAddress(state.pendingIntent)) {
+          else if (state.step === 'addr_new' && !require('./address-extract.js').findAddress(state.pendingIntent) && !require('./airport-address.js').find(state.pendingIntent)) {
             saveFlowState();
             const askA = 'Thanks! What\'s your delivery address? (street, city, state and zip) — I\'ll pick up your request right after.';
             return res.json({ text: askA, response: askA });
           }
-        } else if (state.step === 'addr_new' && !(state.pendingIntent && require('./address-extract.js').findAddress(state.pendingIntent))
+        } else if (state.step === 'addr_new' && !(state.pendingIntent && require('./address-extract.js').findAddress(state.pendingIntent)) && !require('./airport-address.js').find(state.pendingIntent || message)
             && !(await knownAddressFor(sessionKey, state.pendingIntent || message, { qa: isQA }).then(a => { if (a) state.pendingIntent = (state.pendingIntent ? state.pendingIntent + '\n' : '') + 'Address: ' + a; return a; }))) {
           // Nothing held + saved baskets: new order or a saved basket? (DC, Nov 21) — the address is asked only for a new order.
           const chA = !state.pendingIntent ? sbChoiceText() : '';
@@ -3280,6 +3280,72 @@ app.post('/chat', async (req, res) => {
         console.log('[saved-basket] load "' + sbL.name + '" at the address step — held for after the address');
         const askL = 'Sure — what\'s the delivery address? (street, city, state and zip) I\'ll check each item of "' + sbL.name + '" at the store that delivers there.';
         return res.json({ text: askL, response: askL });
+      }
+    }
+    // ── AIRPORT / FBO instead of a street address (DC, Dec 3: "instead of sending address, the input will be Airport code ... KJFK,
+    // Modern Aviation KJFK, then figure out the address"). airport-address.js: the code (+ the FBO's name) -> Google Places -> the
+    // FBO's address, said back; several FBOs at that airport -> asked which (state.pendingFbo, 30 min). Every /chat channel.
+    const REQ_AT_ADDR_AP = /\b(add|want|need|order|send me|get|bottles?|cases?|packs?|wine|beer|vodka|tequila|whiskey|bourbon|rum|gin|champagne|prosecco|spirits|party|event|proposal|quote|menu|\d+\s*x)\b/i;
+    // "Shall I use <saved address>?" answered with an airport ("no, KTEB" / "Modern Aviation KJFK") = a new address.
+    if (state.step === 'addr' && (state.ageVerified || !getCapabilities(format).requires_age_verification) && require('./airport-address.js').find(message) && !require('./address-extract.js').findAddress(message)) {
+      console.log('[airport] saved-address question answered with an airport — taken as the new address: ' + JSON.stringify(message.slice(0, 60)));
+      state.step = 'addr_new';
+    }
+    if (state.step === 'addr_new' && (state.ageVerified || !getCapabilities(format).requires_age_verification) && !/^__/.test(message)) {
+      const AP = require('./airport-address.js'), AEx = require('./address-extract.js');
+      let apPick = null, apFrom = '';
+      if (state.pendingFbo) {
+        const pf = state.pendingFbo; state.pendingFbo = null; saveFlowState();
+        if (Date.now() - (pf.at || 0) < 30 * 60000) {
+          apPick = AP.pick(message, pf.options || []);
+          // "yes" to the airport's general address
+          if (!apPick && pf.airport && /^\s*(?:y(?:es|ep|eah|up)?|sure|ok(?:ay)?|correct|that'?s (?:it|right|correct)|right|confirm(?:ed)?)\b/i.test(message) && !AEx.findAddress(message)) apPick = pf.airport;
+          // an FBO named that wasn't in the list: looked up at that airport
+          if (!apPick && !AEx.findAddress(message) && message.split(/\s+/).length <= 6 && !/^\s*(?:no|nope)\b/i.test(message)) {
+            const r2 = await AP.resolve({ code: pf.code, fbo: message.replace(/[^A-Za-z0-9&' ]+/g, ' ').trim() });
+            if (r2 && r2.one) apPick = r2.one;
+          }
+        }
+        console.log('[airport] FBO answer ' + JSON.stringify(message.slice(0, 50)) + ' -> ' + (apPick ? apPick.name : 'no pick — handled as usual'));
+        apFrom = 'answer';
+      }
+      if (!apPick && !AEx.findAddress(message)) {
+        const src = AP.find(message) ? message : (state.pendingIntent && AP.find(state.pendingIntent) ? state.pendingIntent : '');
+        const hit = src ? AP.find(src) : null;
+        if (hit) {
+          const r = await AP.resolve(hit);
+          if (r && r.one) { apPick = r.one; apFrom = src === message ? 'message' : 'held'; }
+          else if (r && (r.confirm || (r.many && r.many.length))) {
+            // a request in this message beyond the airport is held for after the FBO answer
+            if (src === message && !state.pendingIntent && message.replace(/\b(?:the\s+)?fbo\s+is\b|\b(?:deliver|send)\s+(?:it\s+)?to\b/ig, '').replace(new RegExp('\\b' + hit.code + '\\b', 'g'), '').replace(/[^a-z]/gi, '').length > 12) state.pendingIntent = message;
+            state.pendingFbo = { code: hit.code, options: r.many || [], airport: r.confirm || null, at: Date.now() }; saveFlowState();
+            console.log('[airport] ' + hit.code + ': ' + (r.confirm ? 'no FBO named — asked to confirm the airport address ' + r.confirm.full + ' (' + (r.many || []).length + ' FBOs listed)' : (r.many || []).length + ' FBOs — asked which'));
+            const askF = AP.askText(hit.code, r.many || [], r.confirm);
+            return res.json({ text: askF, response: askF });
+          } else console.log('[airport] ' + hit.code + (hit.fbo ? ' / ' + hit.fbo : '') + ': no FBO address found — asking for the street address as usual');
+        }
+      }
+      if (apPick) {
+        const coverage = await checkStoreCoverage(apPick.zip);
+        if (coverage && coverage.store_count === 0) {
+          const noStoreA = 'I found ' + apPick.name + ' (' + apPick.address + '), but we don\'t currently have a store serving the ' + apPick.zip + ' zip code, so I\'m unable to deliver there yet. Our support team at bevvi-support@getbevvi.com can look into it.';
+          console.log('[airport] ' + apPick.name + ' ' + apPick.zip + ': no store');
+          return res.json({ text: noStoreA, response: noStoreA });
+        }
+        state.address = apPick.full; state.zip = apPick.zip; state.addrConfirmed = true; state.step = 'ready'; state.deliveryVenue = apPick.name;
+        saveFlowState();
+        console.log('[airport] delivery address = ' + apPick.full + ' (' + apPick.code + ', from the ' + apFrom + ')');
+        const okA = 'Got it — delivering to ' + apPick.full + ((apPick.types || []).includes('airport') ? ' (' + apPick.code + ')' : ' (the FBO at ' + apPick.code + ')') + '. If it should go to another FBO or address, just send it.';
+        // the request to run now: the held one, else this message when it asks for something beyond the airport
+        const replay = state.pendingIntent || (apFrom === 'message' && REQ_AT_ADDR_AP.test(message) ? message : '');
+        if (replay) {
+          state.pendingIntent = null; saveFlowState();
+          message = replay; msgLower = message.toLowerCase();
+          const _jAP = res.json.bind(res); res.json = (payload) => { try { if (payload && typeof payload.text === 'string') { payload.text = okA + '\n\n' + payload.text; payload.response = okA + '\n\n' + (payload.response || ''); } } catch (e) {} return _jAP(payload); };
+        } else {
+          const rA = okA + ' How can I help you today?';
+          return res.json({ text: rA, response: rA });
+        }
       }
     }
     // Pre-gate message stashed above: if it contains a delivery address, run that through

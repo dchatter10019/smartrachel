@@ -1,0 +1,20 @@
+// airport-address.js find / pick / askText (no network). Dec 3, DC: airport code / FBO instead of a street address.
+const AP = require('../../airport-address.js');
+let n = 0; const eq = (a, b, m) => { const A = JSON.stringify(a), B = JSON.stringify(b); if (A !== B) { console.error('FAIL ' + (m || '') + ': ' + A + ' != ' + B); process.exit(1); } n++; };
+eq(AP.find('KJFK'), { code: 'KJFK', fbo: '' });
+eq(AP.find('Modern Aviation KJFK'), { code: 'KJFK', fbo: 'Modern Aviation' });
+eq(AP.find('Please see the request. I am over 21. The FBO is KTEB.'), { code: 'KTEB', fbo: '' });
+eq(AP.find('Atlantic Aviation KTEB'), { code: 'KTEB', fbo: 'Atlantic' });
+eq(AP.find('Signature at TEB'), { code: 'TEB', fbo: 'Signature' });
+eq(AP.find('I need 2 cases of Stella'), null);
+eq(AP.find('ASAP please, NYC delivery'), null);
+eq(AP.find('425 W 53rd St, New York, NY 10019'), null);
+eq(AP.find('Ship 3 Tito\'s to my office in NYC, KMPG team'), null, 'a 4-letter K word in a long sentence with no aviation context');
+const opts = [{ name: 'Signature Aviation TEB West', address: '485 Industrial Ave' }, { name: 'Atlantic Aviation TEB', address: '233 Industrial Ave' }];
+eq(AP.pick('Atlantic', opts).name, 'Atlantic Aviation TEB');
+eq(AP.pick('2', opts).name, 'Atlantic Aviation TEB');
+eq(AP.pick('Signature West', opts).name, 'Signature Aviation TEB West');
+eq(AP.pick('yes', opts), null);
+const t = AP.askText('KTEB', opts, { full: 'Teterboro Airport, 111 Industrial Ave, Teterboro, NJ 07608' });
+eq(/Is that the address/.test(t) && /Atlantic Aviation TEB/.test(t), true, 'confirm text');
+console.log('airport-address: ' + n + ' checks passed');

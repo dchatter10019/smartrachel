@@ -1539,6 +1539,22 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   word"), never the category word "spirits". Every /chat channel; the connector's rachel_search / recommend also get the type
   search. Scenario 215.
 
+- AIRPORT / FBO instead of a street address (Dec 3, DC: "instead of sending address, the input will be Airport code ... KJFK,
+  Modern Aviation KJFK, then figure out the address"; "if a FBO is not given ... show the general address and ask if thats the
+  address where it should be delivered, do not assume"). rachel/airport-address.js find(): an ICAO code (KJFK, KTEB, PHNL, CYYZ —
+  capitals) in a short message or with aviation words, or an IATA code (TEB) with aviation words / an FBO brand, + the FBO's name
+  (known brands: Signature, Atlantic, Modern Aviation, Million Air, Sheltair, Jet Aviation...; else the capitalised words before
+  the code). resolve() = Google Places Text Search (GOOGLE_MAPS_API_KEY): FBO named -> that FBO ("Modern Aviation JFK, General
+  Aviation Terminal Building 145, ... NY 11430"), said back with "if it should go to another FBO or address, just send it"; several
+  of that brand ("Signature at TEB") -> asked which; NO FBO named -> the airport's own address is shown and ASKED ("I found KTEB —
+  Teterboro Airport, 111 Industrial Ave ... Is that the address it should be delivered to?") with the airport's FBOs listed; the
+  answer (state.pendingFbo, 30 min): "yes" = the airport address, an FBO's name / number = that FBO (an FBO not listed is looked up
+  at that airport), a street address = as usual. server.js AIRPORT block at the address question (addr_new; the saved-address
+  question "shall I use X?" answered with an airport too), before the held-request replay; the held request (the email's order)
+  runs after; store coverage checked (no store for JFK 11430 — said). The age-yes path no longer asks "What's your delivery
+  address?" when the held message names an airport. [airport] logs every decision. Every /chat channel (email, Slack, WhatsApp,
+  rachel_chat). Not at the ready step (a later "deliver to KTEB" goes to the model). Scenarios 217-219, qa/unit/airport-address.test.js.
+
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days
   so PDFs sent before Oct 15 still open (ask DC first; nginx).

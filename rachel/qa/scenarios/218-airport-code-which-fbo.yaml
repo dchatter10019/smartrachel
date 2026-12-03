@@ -1,0 +1,20 @@
+name: airport-code-which-fbo
+# Dec 3 (DC's email: "Please see the request. I am over 21. The FBO is KTEB." + the order). DC: "if a FBO is not given ... show the
+# general address and ask if thats the address where it should be delivered, do not assume". An airport code alone -> the airport's
+# address is shown and confirmed (FBOs listed as choices), the request held; an FBO named in the answer = that FBO, "yes" = the
+# airport's address. Plain = email path (rule 8).
+tags: [address]
+format: plain
+turns:
+  - send: reset
+  - send: "Please see the request. The FBO is KTEB.\n\n2 x Tito's Handmade Vodka 750ml"
+    expect: {matches: "(?i)21"}
+  - send: "yes"
+    expect:
+      contains: ["Teterboro Airport", "111 Industrial Ave", "Is that the address", "Atlantic Aviation"]
+      not_contains: ["Got it — delivering"]
+      log_contains: ["no FBO named — asked to confirm the airport address"]
+  - send: "Atlantic"
+    expect:
+      contains: ["Atlantic Aviation TEB", "233 Industrial Ave", "Tito"]
+      not_contains: ["haven't done"]

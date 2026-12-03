@@ -1,0 +1,18 @@
+name: airport-fbo-address
+# Dec 3 (DC): "instead of sending address, the input will be Airport code, in this case. KJFK, Modern Aviation KJFK, then figure out
+# the address". airport-address.js: the code + FBO name -> Google Places -> the FBO's address, said back. (KJFK's Modern Aviation is
+# found, but no Bevvi store serves 11430 — said plainly; this test uses Teterboro, which has a store.) Plain = email / WhatsApp /
+# rachel_chat (rule 8); Slack shares /chat.
+tags: [address]
+format: plain
+turns:
+  - send: reset
+  - send: "hi"
+    expect: {matches: "(?i)21"}
+  - send: "yes"
+  - send: "Atlantic Aviation KTEB"
+    expect:
+      contains: ["Atlantic Aviation TEB", "233 Industrial Ave", "07608", "KTEB"]
+      log_contains: ["[airport] delivery address = "]
+  - send: "2 bottles of Tito's Handmade Vodka 750ml"
+    expect: {contains: ["Tito"]}

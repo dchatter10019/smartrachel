@@ -1,0 +1,17 @@
+name: airport-code-yes-general
+# Dec 3 (DC): "if a FBO is not given ... show the general address and ask if thats the address where it should be delivered, do not
+# assume". A bare airport code at the address question -> the airport's address asked about; "yes" = delivered there.
+tags: [address]
+format: plain
+turns:
+  - send: reset
+  - send: "hi"
+    expect: {matches: "(?i)21"}
+  - send: "yes"
+  - send: "KTEB"
+    expect:
+      contains: ["Teterboro Airport", "111 Industrial Ave", "Is that the address"]
+      not_contains: ["Got it — delivering"]
+  - send: "yes"
+    expect:
+      contains: ["Got it — delivering to Teterboro Airport, 111 Industrial Ave, Teterboro, NJ 07608 (KTEB)"]
