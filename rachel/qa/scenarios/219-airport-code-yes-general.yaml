@@ -8,6 +8,8 @@ turns:
   - send: "hi"
     expect: {matches: "(?i)21"}
   - send: "yes"
+    expect:
+      contains: ["airport code + FBO"]
   - send: "KTEB"
     expect:
       contains: ["Teterboro Airport", "111 Industrial Ave", "Is that the address"]

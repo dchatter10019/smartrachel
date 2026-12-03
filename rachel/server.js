@@ -3079,7 +3079,7 @@ app.post('/chat', async (req, res) => {
           s.step = 'addr_new';
           let chG = ''; try { chG = require('./saved-baskets.js').choiceText(email || ('session:' + sessionKey)); } catch (e) {}
           if (chG) { s.savedChoice = Date.now(); greet += chG; console.log('[saved-basket] greeting — asked: new order or a saved basket'); }
-          else greet += 'What is your delivery address? (Include street, city, state, and zip)';
+          else greet += 'What is your delivery address? (Include street, city, state, and zip — or an airport code + FBO, e.g. Atlantic Aviation KTEB)';
         }
       } else {
         s.step = 'age';
@@ -3207,7 +3207,7 @@ app.post('/chat', async (req, res) => {
           if (thA) state.pendingIntent = state.pendingIntent + '\nAddress: ' + thA;
           else if (state.step === 'addr_new' && !require('./address-extract.js').findAddress(state.pendingIntent) && !require('./airport-address.js').find(state.pendingIntent)) {
             saveFlowState();
-            const askA = 'Thanks! What\'s your delivery address? (street, city, state and zip) — I\'ll pick up your request right after.';
+            const askA = 'Thanks! What\'s your delivery address? (street, city, state and zip — or an airport code + FBO, e.g. Atlantic Aviation KTEB) — I\'ll pick up your request right after.';
             return res.json({ text: askA, response: askA });
           }
         } else if (state.step === 'addr_new' && !(state.pendingIntent && require('./address-extract.js').findAddress(state.pendingIntent)) && !require('./airport-address.js').find(state.pendingIntent || message)
@@ -3216,7 +3216,7 @@ app.post('/chat', async (req, res) => {
           const chA = !state.pendingIntent ? sbChoiceText() : '';
           if (chA) { state.savedChoice = Date.now(); saveFlowState(); console.log('[saved-basket] after the age question — asked: new order or a saved basket'); return res.json({ text: chA, response: chA }); }
           saveFlowState();
-          const askA = 'What is your delivery address? (Please include street, city, state, and zip code)';
+          const askA = 'What is your delivery address? (Please include street, city, state, and zip code — or an airport code + FBO, e.g. Atlantic Aviation KTEB)';
           return res.json({ text: askA, response: askA });
         }
         saveFlowState();
@@ -3260,7 +3260,7 @@ app.post('/chat', async (req, res) => {
         state.savedChoice = null; saveFlowState();
         console.log('[saved-basket] choice answer ' + JSON.stringify(message.slice(0, 60)) + ' -> ' + (ans ? ans.kind + (ans.name ? ' "' + ans.name + '"' : '') : 'none — handled as usual'));
         if (ans && ans.kind === 'new') {
-          const askN = state.step === 'addr' && state.address ? 'Great — a new order. I have your delivery address on file as ' + state.address + ' — shall I use this for your order?' : 'Great — a new order. What is your delivery address? (Please include street, city, state, and zip code)';
+          const askN = state.step === 'addr' && state.address ? 'Great — a new order. I have your delivery address on file as ' + state.address + ' — shall I use this for your order?' : 'Great — a new order. What is your delivery address? (Please include street, city, state, and zip code — or an airport code + FBO, e.g. Atlantic Aviation KTEB)';
           return res.json({ text: askN, response: askN });
         }
         if (ans && ans.kind === 'list') {
@@ -3278,7 +3278,7 @@ app.post('/chat', async (req, res) => {
       else if (sbL && sbL.kind === 'load' && state.step === 'addr_new') {
         state.pendingIntent = message; saveFlowState();
         console.log('[saved-basket] load "' + sbL.name + '" at the address step — held for after the address');
-        const askL = 'Sure — what\'s the delivery address? (street, city, state and zip) I\'ll check each item of "' + sbL.name + '" at the store that delivers there.';
+        const askL = 'Sure — what\'s the delivery address? (street, city, state and zip — or an airport code + FBO, e.g. Atlantic Aviation KTEB) I\'ll check each item of "' + sbL.name + '" at the store that delivers there.';
         return res.json({ text: askL, response: askL });
       }
     }
@@ -3549,11 +3549,11 @@ app.post('/chat', async (req, res) => {
         if ((looksLikeRequest || addrModelReq) && !state.pendingIntent && !freshTurn) {
           state.pendingIntent = message; saveFlowState();
           console.log('[addr] request at the address step — held for after the address: ' + JSON.stringify(message).slice(0, 70));
-          const askR = 'Happy to help with that — first, what\'s your delivery address? (street, city, state and zip, e.g. "425 W 53rd St, New York, NY 10019")';
+          const askR = 'Happy to help with that — first, what\'s your delivery address? (street, city, state and zip, e.g. "425 W 53rd St, New York, NY 10019" — or an airport code + FBO, e.g. "Atlantic Aviation KTEB")';
           return res.json({ text: askR, response: askR });
         }
         console.log('[addr] no address in reply — asking with an example: ' + JSON.stringify(message).slice(0, 60));
-        const ask = 'To deliver, I need a street address — street, city, state and zip (e.g. "425 W 53rd St, New York, NY 10019"). Where should we deliver?';
+        const ask = 'To deliver, I need a street address — street, city, state and zip (e.g. "425 W 53rd St, New York, NY 10019"), or an airport code + FBO (e.g. "Atlantic Aviation KTEB"). Where should we deliver?';
         return res.json({ text: ask, response: ask });
       }
     }
@@ -3627,7 +3627,7 @@ app.post('/chat', async (req, res) => {
         // answer — the zip branch below handles it in one turn (real case: it re-asked).
         state.step = 'addr_new';
         // Keep pendingIntent as-is so the original request can still be replayed once a new address is confirmed
-        const ask = 'No problem! What is your delivery address? (Include street, city, state, and zip)';
+        const ask = 'No problem! What is your delivery address? (Include street, city, state, and zip — or an airport code + FBO, e.g. Atlantic Aviation KTEB)';
         return res.json({ text: ask, response: ask });
       } else if (require('./address-extract.js').zipOf(message)) {
         // Customer provided a brand-new address directly (with or without "no" framing) — treat it as a new address instead of re-asking
@@ -4131,7 +4131,7 @@ app.post('/chat', async (req, res) => {
           console.log('[new-order] new address given: ' + JSON.stringify(addrIn));
         } else if (noA) {
           saveFlowState();
-          const rN = 'No problem — what\'s the new delivery address? (street, city, state and zip)';
+          const rN = 'No problem — what\'s the new delivery address? (street, city, state and zip — or an airport code + FBO, e.g. Atlantic Aviation KTEB)';
           return res.json({ text: rN, response: rN });
         } else {
           if (!held) { state.newOrderHeld = message; saveFlowState(); }
@@ -5604,7 +5604,7 @@ app.post('/chat', async (req, res) => {
     const isInternalMsg = /^__/.test(message) || /^\d{1,2}:\d{2}\s*[AP]M\s*-\s*\d{1,2}:\d{2}\s*[AP]M/i.test(message) || (state.orderData && message === state.orderData.delivery_datetime);
     if (state.step !== 'ready') {
       // Shouldn\'t happen but fallback
-      const ask = 'What is your delivery address? (Include street, city, state, and zip)';
+      const ask = 'What is your delivery address? (Include street, city, state, and zip — or an airport code + FBO, e.g. Atlantic Aviation KTEB)';
       state.step = 'addr_new';
       return res.json({ text: ask, response: ask });
     }

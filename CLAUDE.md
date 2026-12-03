@@ -1554,6 +1554,8 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   runs after; store coverage checked (no store for JFK 11430 — said). The age-yes path no longer asks "What's your delivery
   address?" when the held message names an airport. [airport] logs every decision. Every /chat channel (email, Slack, WhatsApp,
   rachel_chat). Not at the ready step (a later "deliver to KTEB" goes to the model). Scenarios 217-219, qa/unit/airport-address.test.js.
+  Every address question now says so (DC: "in slack, can you add that it can also take a Aiport code + FBO"): "(street, city, state,
+  and zip — or an airport code + FBO, e.g. Atlantic Aviation KTEB)", all 10 address prompts in server.js, every channel.
 
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days
