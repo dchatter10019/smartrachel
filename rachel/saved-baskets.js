@@ -67,6 +67,13 @@ function parseLine(m) {
   // SAVE
   let s = t.match(new RegExp('^(?:save|store|bookmark)\\s+(?:this|my|the|our|that)?\\s*(?:current\\s+)?' + NOUN + '\\b(?:\\s+(?:for later|for next time|for the future))?(?:\\s*(?:as|under|with the name|named|called|titled|:|-|—)\\s*(.+))?\\s*[.!]?$', 'i'));
   if (s) return { kind: 'save', name: cleanName(s[1] || '') };
+  // "save the basket *EY - May 5 2027 - v2*" — the name straight after the noun, no "as" (Dec 3, DC on Slack: not read, the
+  // model said "saved" twice and nothing was saved). Not when the rest is another clause ("and place the order", "for Friday").
+  s = t.match(new RegExp('^(?:save|store|bookmark)\\s+(?:this|my|the|our|that)?\\s*(?:current\\s+)?' + NOUN + '\\s+(.+)$', 'i'));
+  if (s && /^(?:please|pls|plz|thanks?|thank you)[.!]*$/i.test(s[1].trim())) return { kind: 'save', name: '' };
+  if (s && !/^(?:and|for|to|so|now|then|also|too|again|first|before|after|with|in|on|it|please|pls|so that|because|if|but|or)\b/i.test(s[1].trim())) {
+    const n = cleanName(s[1]); if (n) return { kind: 'save', name: n };
+  }
   s = t.match(new RegExp('^(?:name|call|label|title)\\s+(?:this|my|the|our|that)\\s*(?:current\\s+)?' + NOUN + '\\s+(?:as\\s+)?(.+)$', 'i'));
   if (s) { const n = cleanName(s[1]); if (n) return { kind: 'save', name: n }; }
   s = t.match(/^save\s+(?:it|this)\s+(?:as|under)\s+(.+)$/i);
@@ -146,6 +153,8 @@ const lineText = li => qtyOf(li) + 'x ' + li.name + ' — ' + money(parseFloat(l
 
 // A reply that tells the customer their basket was saved (the model's own words; only the code saves).
 const SAVED_CLAIM = /\b(?:saved|i'?ve saved|i saved|is saved|has been saved)\b[^.\n]{0,60}\b(?:basket|cart)\b|\b(?:basket|cart)\b[^.\n]{0,60}\b(?:saved|is ready to go whenever)\b/i;
+// The customer asked to save (any wording), for the false-claim guard when parse() missed it.
+function asksSave(message) { return /\b(?:save|store|bookmark)\b[^.\n]{0,40}\b(?:basket|cart|order|list|selection|package|menu|it|this)\b/i.test(unwrap(message)); }
 function claimsSaved(text) { return SAVED_CLAIM.test(String(text || '')); }
 
 // " — event: 80 guests, 3 hours, budget $2,000, December 17, 2026 at 6:00 PM - 9:00 PM" ('' when the basket has none)
@@ -184,4 +193,4 @@ function choiceAnswer(message, email) {
 }
 function namesText(email) { return list(email).map(b => '"' + b.name + '"').join(', '); }
 
-module.exports = { cleanClient, choiceText, choiceAnswer, parse, nameAnswer, unwrap, claimsSaved, cleanName, list, find, save, remove, listText, namesText, lineText, totalOf, fmtDate, money, FILE };
+module.exports = { asksSave, cleanClient, choiceText, choiceAnswer, parse, nameAnswer, unwrap, claimsSaved, cleanName, list, find, save, remove, listText, namesText, lineText, totalOf, fmtDate, money, FILE };

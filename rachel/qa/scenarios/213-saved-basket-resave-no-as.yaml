@@ -1,0 +1,33 @@
+name: saved-basket-resave-no-as
+# Dec 3 (DC on Slack, "EY - May 5 2027"): loaded a saved basket, changed it, then "save the basket *EY - May 5 2027 - v2*"
+# (no "as", Slack bold). The code didn't read it as a save; the model replied "your basket has been saved" twice and the list
+# still had only the old basket. Now the name straight after "basket" is read, and any save wording the code doesn't take
+# gets the false-claim guard. Plain = email / WhatsApp / rachel_chat (rule 8); Slack shares /chat.
+tags: [basket]
+format: plain
+turns:
+  - send: reset
+  - send: "I need 2 bottles of Tito's 750ml"
+    expect: {matches: "(?i)21"}
+  - send: "yes"
+    expect: {matches: "(?i)address"}
+  - send: "1 Rockefeller Plaza, New York, NY 10020"
+    expect: {contains: ["Tito"]}
+  - send: "save this basket as QA Resave"
+    expect: {contains: ["Saved your basket as", "QA Resave"]}
+  - send: "start a new order"
+  - send: "yes"
+  - send: "load QA Resave"
+    expect: {contains: ["Loaded your saved basket", "2x"]}
+  - send: "make the Tito's 4 bottles"
+    expect: {contains: ["4x"]}
+  - send: "save the basket *QA Resave - v2*"
+    expect:
+      contains: ["Saved your basket as", "QA Resave - v2"]
+      log_contains: ["[saved-basket] saved \"QA Resave - v2\""]
+  - send: "show my saved baskets"
+    expect: {contains: ["QA Resave - v2", "QA Resave"]}
+  - send: "delete saved basket QA Resave - v2"
+    expect: {contains: ["Deleted your saved basket"]}
+  - send: "delete saved basket QA Resave"
+    expect: {contains: ["Deleted your saved basket"]}

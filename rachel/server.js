@@ -3667,13 +3667,23 @@ app.post('/chat', async (req, res) => {
     if (state.step === 'ready' && state.orderStep !== 'placing' && !/^__/.test(message)) {
       const SB = require('./saved-baskets.js');
       const who = email || ('session:' + sessionKey);
-      let sbCmd = SB.parse(message);
+      let sbCmd = SB.parse(message), sbClaimGuard = false;
       if (!sbCmd && state.pendingSaveName) {
         const nmA = (Date.now() - (state.pendingSaveName.at || 0) < 30 * 60000) ? SB.nameAnswer(message) : '';
         state.pendingSaveName = null; saveFlowState();
         if (nmA) sbCmd = { kind: 'save', name: nmA };
         else {
           console.log('[saved-basket] name question NOT answered — ' + JSON.stringify(message.slice(0, 60)) + ' goes on as a normal message');
+          sbClaimGuard = true;
+        }
+      } else if (!sbCmd && SB.asksSave(message)) {
+        // Dec 3 (DC on Slack): "save the basket *EY - May 5 2027 - v2*" was not read as a save; the model said "saved" twice and
+        // nothing was saved. Any save wording the code didn't take gets the same guard.
+        console.log('[saved-basket] save wording NOT read as a command — ' + JSON.stringify(message.slice(0, 80)) + ' goes on; a "saved" claim in the reply will be replaced');
+        sbClaimGuard = true;
+      }
+      if (sbClaimGuard) {
+        {
           // Only the code saves. A reply that still says the basket was saved (Nov 20: "Saved! Your basket "WAT" is ready to
           // go" with nothing saved) has that paragraph replaced by the name question again.
           const savedBefore = SB.list(who).length;

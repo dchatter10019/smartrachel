@@ -60,5 +60,14 @@ eq(SB.nameAnswer('WAT - <https://www.google.com/maps/search/707+Roy+Moore+Rd,+On
 eq(SB.parse('save this basket as <https://x.com/a|Party Night>').name, 'Party Night');
 eq(SB.claimsSaved('Saved! Your basket "WAT" is ready to go whenever you are.'), true);
 eq(SB.claimsSaved('Would you like me to place the order, or send you a PDF proposal?'), false);
+// Dec 3 (DC on Slack): "save the basket *EY - May 5 2027 - v2*" (no "as") was not a save — the model said "saved", nothing was.
+eq(SB.parse('save the basket *EY - May 5 2027 - v2*'), { kind: 'save', name: 'EY - May 5 2027 - v2' });
+eq(SB.parse('Save the basket EY v2'), { kind: 'save', name: 'EY v2' });
+eq(SB.parse('save the cart please'), { kind: 'save', name: '' });
+eq(SB.parse('save the basket for later'), { kind: 'save', name: '' });
+eq(SB.parse('save the basket and place the order'), null);
+eq(SB.asksSave('can you save the basket again with the new tequila'), true);
+eq(SB.asksSave('show cheaper tequila'), false);
+eq(SB.claimsSaved('Got it — your basket has been saved as *EY - May 5 2027 - v2*. You can reload it anytime by name.'), true);
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('saved-baskets: ' + n + ' checks passed');

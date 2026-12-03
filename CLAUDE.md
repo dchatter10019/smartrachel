@@ -1233,6 +1233,11 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   onto the conversation (eventParams guests / hours / budget, savedEventDate, memo time — values this conversation already has
   stay), so rebuilds / drinks check / proposal don't re-ask. Baskets saved before have no event. Scenario 212,
   qa/unit/basket-event.test.js.
+  Same day (DC on Slack, "EY - May 5 2027": "once I load the basket, make changes, they are not getting re-saved"): "save the
+  basket *EY - May 5 2027 - v2*" (name right after "basket", no "as") was not a command; the model said "your basket has been
+  saved" twice, nothing was. parse() now reads the name after the noun (not a clause: "and ...", "for ...", "to ..."), and any
+  save wording the code didn't take (SB.asksSave) gets the false-claim guard (was: only after the name question) ([saved-basket]
+  save wording NOT read as a command). Scenario 213.
 
 - Swap with no known quantity (Nov 20 nightly, pick-plus-question / F-0016: "Instead of the Bacardi I'd like a higher end
   bourbon, same 5 bottles" — the edit reader removed the 5x Bacardi, the Buffalo Trace picked next went in at a silent 1x
