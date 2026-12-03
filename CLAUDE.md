@@ -1520,7 +1520,10 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   Wine" -> La Scolca Gavi "White Label" over Marie du Lac Sancerre), and an appellation asked alone is the REGION / appellation,
   never the grape field (Binyamina The Cave, Israel, varietal "Bordeaux Blend", was the Bordeaux). A stand-in search that finds the
   product itself (Hendrick's for "Hendricks 1L") is exact, no "isn't in stock" note. Scenario 214 (154: 3 x RumChata 750 for 1.75 L),
-  qa/unit/slack-list-dec3.test.js.
+  qa/unit/slack-list-dec3.test.js. Same day: the same list sent again got "I haven't done these yet" for every line whose basket
+  line was already right (instructions.js counted a list line done only when its line CHANGED); a plain list line (no change
+  verb) is done when the basket has its line at the asked count, with no count, or as a stand-in shown with its reason; a NEW
+  count on an unchanged line ("6x X" with 4x) stays a task.
 
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days

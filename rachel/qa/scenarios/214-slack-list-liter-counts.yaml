@@ -18,3 +18,10 @@ turns:
       matches: "(?:3x Ketel One Vodka - 1 L|4x Ketel One Vodka - 750 ML)"
       not_contains: ["Binyamina", "bottles 750mL", "Gavi", "Beer / Wine", "Hendricks 1L isn't", "you didn't give a quantity"]
       log_not_contains: ["is an amount (1000 mL), not a count", "was missing from the list — added {\"name\":\"bottles 750mL\""]
+  - send: "·              *Ketel One:* 3 × 1L bottles\n·              *Woodford :* 3 × 1L bottles\n·              *Hendricks:* 2 × 1L bottles\n• *St-Germain:* 1 × 750 mL bottle\n• *Campari:* 1 × 1L bottle\n·              *Carpano Antica Sweet vermouth:* 1 × 1L bottle\nBeer / Wine\n• 4 btls of Bordeaux\n• 4 btls of Sancerre\n• 24 pack of Brooklyn Lager\n• 24 pack of Stella\n• *Prosecco:* 5 × 750 mL bottles"
+    # the same list sent again (DC did): every line is in the basket — never "I haven't done these yet"
+    expect:
+      contains: ["Marie du Lac Sancerre", "5x Ruffino Prosecco", "2x Campari - 750 ML"]
+      matches: "(?:3x Ketel One Vodka - 1 L|4x Ketel One Vodka - 750 ML)"
+      not_contains: ["haven't done", "Binyamina", "bottles 750mL", "Gavi", "Beer / Wine", "Hendricks 1L isn't", "you didn't give a quantity"]
+      log_not_contains: ["is an amount (1000 mL), not a count", "was missing from the list — added {\"name\":\"bottles 750mL\""]

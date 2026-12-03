@@ -17,4 +17,8 @@ eq(PM.fit('Sancerre White Wine', sanc).missing, []);
 const biny = { name: 'Binyamina The Cave Red Blend - 750 ML', country: 'Israel', varietal: 'Bordeaux Blend' }, fage = { name: 'Château Fage Graves de Vayres - 2018 - 750 ML', region: 'Bordeaux', varietal: 'Bordeaux Blend', country: 'France' };
 for (const q of ['Bordeaux', 'Bordeaux Red Wine']) { assert.ok(PM.fit(q, fage).score > PM.fit(q, biny).score, q); n++; }
 eq(PM.fit('Chateau Lamour Saint Emillion Grand Cru Bordeaux', { name: 'Chateau Lamour Saint Emilion Grand Cru - 750 ML', region: 'Bordeaux' }).missing, []);
+// The same list sent again: lines already in the basket (unchanged) are done, not "I haven't done these yet"; a NEW count stays a task.
+const INS = require('../../instructions.js');
+const bk = [{ name: 'St-Germain Elderflower Liqueur - 750 ML', qty: 1 }, { name: 'Campari - 750 ML', qty: 2, label: 'Campari 1L', match: { asked: 'Campari 1L' } }, { name: 'Stella Artois 18 x 11.2 OZ Bottles', qty: 2 }, { name: 'Ruffino Prosecco - 750 ML', qty: 5 }];
+eq(INS.unaddressed(['St-Germain: 1 × 750 mL bottle', 'Campari: 1 × 1L bottle', '24 pack of Stella', 'Prosecco: 5 × 750 mL bottles', '6x Ruffino Prosecco', 'remove the stella'], '', bk, bk), ['6x Ruffino Prosecco', 'remove the stella']);
 console.log('slack-list-dec3: ' + n + ' checks passed');

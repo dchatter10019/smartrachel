@@ -114,6 +114,17 @@ function unaddressed(instrs, reply, before, after) {
     // reason) — never "I haven't done this one yet" (Nov 30, DC on Slack).
     const asked = it => norm([it.label, it.match && it.match.asked].filter(Boolean).join(' '));
     const matches = it => kw.some(w => has(key(it), w) || (asked(it) && has(asked(it), w)) || spiritType(it.name || it.label) === w || (w === 'whisky' && spiritType(it.name) === 'whiskey'));
+    // A plain list line ("Campari: 1 × 1L bottle", "24 pack of Stella") is done when the basket HAS a line for it after the turn —
+    // also when that line was already there unchanged (Dec 3, DC on Slack: the same list sent again got "I haven't done these yet"
+    // for every line whose basket line didn't change; a size stand-in's count differs from the asked count, 2 x 750 for 1 x 1 L).
+    if (!/\b(?:remove|delete|drop|swap|switch|replace|instead|change|make|add|more|less|fewer|increase|reduce|cancel|without|no longer)\b|->|→|-&gt;/i.test(String(instr))) {
+      let np = null; try { np = require('./original-compare.js').namedFromListLine(String(instr)); } catch (e) {}
+      const kwN = kw.filter(w => !/\d/.test(w));
+      const hit = kwN.length && np && np.name ? (after || []).filter(it => kwN.some(w => has(key(it), w) || (asked(it) && has(asked(it), w)))) : [];
+      // same count, no count asked, or a stand-in shown with its reason (2 x 750 mL for "1 × 1L") — a NEW count on an unchanged
+      // line stays a task ("6x New Amsterdam" with 4x in the basket)
+      if (hit.length && (!num || hit.some(it => q(it) === Number(num) || (it.match && it.match.asked) || (it.label && norm(it.label) !== key(it))))) return false;
+    }
     if (num) {
       if ((after || []).some(it => matches(it) && q(it) === Number(num) && b.get(key(it)) !== q(it))) return false;
       return !(kw.some(w => has(r, w)) && has(r, num));
