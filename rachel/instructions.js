@@ -62,7 +62,15 @@ function splitInstructions(message) {
   // A category heading with no colon ("Beer / Wine", "Spirits & Mixers"; Dec 3, DC on Slack: "I haven't done these yet: • Beer / Wine").
   const CW = '(?:beers?|wines?|spirits?|liquors?|liqueurs?|mixers?|cocktails?|seltzers?|hard seltzers?|bubbles|sparkling|champagne|non-alcoholic|na|n/a|ready to drink|rtd)';
   const CAT_HEAD = new RegExp('^[\\s_*~`]*' + CW + '(?:\\s*(?:/|&|\\+|,|and)\\s*' + CW + ')*[\\s_*~`:]*$', 'i');
-  const kept = lines.filter((l, i) => !FWD.test(l) && !INTRO.test(l) && !LABEL.test(l) && !CAT_HEAD.test(l) && !(i === lastI && /^[A-Z][a-z]{1,20}[.!]?$/.test(l))
+  // A line of only context sentences is not a task (Dec 3, DC's email: "Please see the request. I am over 21. The FBO is KTEB." ->
+  // "I haven't done this one yet: • Please see the request. . The FBO is KTEB."): a pointer to the request ("please see / find
+  // the request / below / attached"), a statement of fact ("The FBO is KTEB", "I am over 21", "We are a law firm") with no
+  // request word, or an empty fragment left after the age answer was cut.
+  const CTX_PTR = /^(?:please\s+)?(?:see|find|refer to|check|review|look at|attached is|below is|here is|here are)\b[^.!?]*\b(?:request|below|attached|attachment|list|order|email|thread|details|above|file|pdf|sheet)\b/i;
+  const CTX_FACT = /^(?:the|our|my|i|i'm|we|we're|this|it|it's|that|he|she|they|delivery|fbo|venue|location)\b[^.!?]*\b(?:is|are|am|was|will be|'s|'re|'m)\b/i;
+  const allContext = l => { const ss = String(l).split(/(?<=[.!?])\s+|\s*[.]\s*(?=[.])/).map(x => x.replace(/^[\s.!?]+|[\s.!?]+$/g, '')).filter(Boolean);
+    return ss.length > 0 && ss.every(x => CTX_PTR.test(x) || (CTX_FACT.test(x) && !REQ.test(x)) || /^(?:i(?:'m| am)\s+(?:over|above)\s+21|thanks?|thank you)\b/i.test(x)); };
+  const kept = lines.filter((l, i) => !allContext(l) && !FWD.test(l) && !INTRO.test(l) && !LABEL.test(l) && !CAT_HEAD.test(l) && !(i === lastI && /^[A-Z][a-z]{1,20}[.!]?$/.test(l))
     && !(/^(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)[a-z]*\.?,?\s+\d{1,2}\/\d{1,2}\b/i.test(l)
       && !l.replace(/^\S+\s+\d{1,2}\/\d{1,2}(?:\/\d{2,4})?/, '').toLowerCase().replace(/\d+\s*(?:am|pm)\b|\b(?:am|pm|et|est|edt|pt|pst|pdt|ct|cst|mt|to)\b/g, '').replace(/[^a-z]/g, ''))
     && !/:\s*$/.test(l) && !isHeading(l) && !(/^(?:we|i|it|this|that|because|since|as|so|they|there)\b/i.test(l) && !REQ.test(l.replace(/^(?:we|i)\s+(?:have|had)\b/i, ''))));

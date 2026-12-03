@@ -21,4 +21,8 @@ eq(PM.fit('Chateau Lamour Saint Emillion Grand Cru Bordeaux', { name: 'Chateau L
 const INS = require('../../instructions.js');
 const bk = [{ name: 'St-Germain Elderflower Liqueur - 750 ML', qty: 1 }, { name: 'Campari - 750 ML', qty: 2, label: 'Campari 1L', match: { asked: 'Campari 1L' } }, { name: 'Stella Artois 18 x 11.2 OZ Bottles', qty: 2 }, { name: 'Ruffino Prosecco - 750 ML', qty: 5 }];
 eq(INS.unaddressed(['St-Germain: 1 × 750 mL bottle', 'Campari: 1 × 1L bottle', '24 pack of Stella', 'Prosecco: 5 × 750 mL bottles', '6x Ruffino Prosecco', 'remove the stella'], '', bk, bk), ['6x Ruffino Prosecco', 'remove the stella']);
+// Dec 3 (DC's email): "Please see the request. I am over 21. The FBO is KTEB." is context, never "I haven't done this one yet".
+eq(INS.splitInstructions('Please see the request. . The FBO is KTEB.\n\n1 x Dom Perignon Champagne\n2 x Tito\'s'), ['1 x Dom Perignon Champagne', "2 x Tito's"]);
+eq(INS.splitInstructions('The FBO is KTEB, please add 2 Stella\nremove the Tito\'s'), ['The FBO is KTEB, please add 2 Stella', "remove the Tito's"]);
+eq(INS.unaddressed(['Please see the request. . The FBO is KTEB.'], 'Here is your list', [], []).length, 1);   // unaddressed() alone is unchanged; splitInstructions drops it
 console.log('slack-list-dec3: ' + n + ' checks passed');

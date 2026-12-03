@@ -1524,6 +1524,10 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   line was already right (instructions.js counted a list line done only when its line CHANGED); a plain list line (no change
   verb) is done when the basket has its line at the asked count, with no count, or as a stand-in shown with its reason; a NEW
   count on an unchanged line ("6x X" with 4x) stays a task.
+  Same day (DC's email "Please see the request. I am over 21. The FBO is KTEB." + "1 x Dom Perignon Champagne"): the context line
+  (the age answer cut out of it) was "I haven't done this one yet". instructions.js allContext: a line whose sentences are only a
+  pointer to the request ("please see the request / below / attached"), a statement with no request word ("The FBO is KTEB", "I am
+  over 21") or an empty fragment is not a task. Scenario 216.
 
 - "Cheaper <type>" searches under the basket line (Dec 3, DC on Slack, Miami 33136): Don Julio Blanco $56.99 in the cart, "show
   cheaper tequlla" -> "not finding other tequila options", while Teremana Blanco $43.99 was on the shelf (found by name minutes

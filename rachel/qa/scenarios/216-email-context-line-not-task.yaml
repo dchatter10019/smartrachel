@@ -1,0 +1,14 @@
+name: email-context-line-not-task
+# Dec 3 (DC's email): "Please see the request. I am over 21. The FBO is KTEB.\n\n1 x Dom Perignon Champagne" -> the list was built
+# and the reply ended "I haven't done this one yet: • Please see the request. . The FBO is KTEB. Want me to go ahead?" — a pointer
+# to the request and a fact are context, not tasks (instructions.js allContext). Plain = the email path's /chat (rule 8).
+tags: [list]
+format: plain
+turns:
+  - send: reset
+  - send: "Please see the request. I am over 21. The FBO is KTEB.\n\n1 x Dom Perignon Champagne\n2 x Tito's Handmade Vodka 750ml"
+    expect: {matches: "(?i)address"}
+  - send: "11 Madison Ave, NY, NY 10010"
+    expect:
+      contains: ["Tito"]
+      not_contains: ["haven't done", "FBO is KTEB"]
