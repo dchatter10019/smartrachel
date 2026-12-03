@@ -1313,9 +1313,15 @@ async function executeTool(name, input) {
         console.log('[recommendation] beer styles ' + JSON.stringify(styles.map(function(s) { return s.label; })) + ': none at this store — the usual recommendation');
       }
     }
+    // A spirit TYPE in the ask ("Tequila", category "spirits") is the search word — the catalog has nothing named "spirits"
+    // (Dec 3, DC on Slack, Miami: three "Tequila" recommendations searched "spirits", 0 rows, "not finding other tequila options"
+    // with 15 tequilas on the shelf).
+    let recType = '';
+    try { recType = require(RACHEL_DIR + '/spirit-type.js').spiritType(String(input.occasion || '') + ' ' + String(input.query || '') + ' ' + (/^(?:spirits?|liquor)$/i.test(String(input.category || '')) ? '' : String(input.category || ''))) || ''; } catch (e) {}
+    if (recType) console.log('[recommendation] spirit type "' + recType + '" is the search word');
     if (searchTerms.length === 0) {
       if (input.occasion && input.occasion.toLowerCase().includes('steak')) searchTerms.push('Cabernet Sauvignon', 'Malbec', 'Merlot');
-      else searchTerms.push(input.category || 'wine');
+      else searchTerms.push(recType || input.category || 'wine');
     }
 
     let allRaw = [];
@@ -1337,7 +1343,7 @@ async function executeTool(name, input) {
 
     // If too few results from preferred brands, supplement with category search
     if (filtered.length < 4) {
-      const fallbackTerm = input.category || 'wine';
+      const fallbackTerm = recType || input.category || 'wine';
       const fallbackRaw = await searchProducts(loc.kitchen, loc.client, fallbackTerm, 20, priceRange.min, priceRange.max);
       const existingNames = new Set(filtered.map(function(p) { return p.name; }));
       // supplement sparkling exclusion: the history filter drops Champagne for a "white

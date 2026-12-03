@@ -1525,6 +1525,16 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   verb) is done when the basket has its line at the asked count, with no count, or as a stand-in shown with its reason; a NEW
   count on an unchanged line ("6x X" with 4x) stays a task.
 
+- "Cheaper <type>" searches under the basket line (Dec 3, DC on Slack, Miami 33136): Don Julio Blanco $56.99 in the cart, "show
+  cheaper tequlla" -> "not finding other tequila options", while Teremana Blanco $43.99 was on the shelf (found by name minutes
+  later). The model searched "Tequila Blanco" under a $40 it invented (cheapest is $43.99), then "Tequila" was routed to a
+  recommendation that searched the WORD "spirits" (0 rows), then alternatives for the in-basket line became that same
+  recommendation. Now rachel.js [cheaper]: a cheaper / less expensive / more affordable ask with a basket line of the type the
+  model's search (or the message) names = product_query for that type under that line's price (RECOMMENDATION ROUTING skipped);
+  shopping-agent recommendation searches a spirit type named in the ask ("[recommendation] spirit type "tequila" is the search
+  word"), never the category word "spirits". Every /chat channel; the connector's rachel_search / recommend also get the type
+  search. Scenario 215.
+
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days
   so PDFs sent before Oct 15 still open (ask DC first; nginx).

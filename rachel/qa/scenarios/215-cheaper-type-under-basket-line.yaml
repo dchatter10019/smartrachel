@@ -1,0 +1,26 @@
+name: cheaper-type-under-basket-line
+# Dec 3 (DC on Slack, Miami 33136, "EY - May 5 2027"): Don Julio Blanco $56.99 in the cart, "show cheaper tequlla" -> "I'm not
+# finding other tequila options ... Don Julio may be the primary tequila available here"; minutes later "switch the tequila with
+# Teremana Blanco" found it at $43.99. The model searched under a $40 it invented, then "Tequila" went to a recommendation that
+# searched the word "spirits" (0 rows). Now a cheaper ask with a basket line of that type searches that type under the line's price
+# in code ([cheaper]), and a recommendation for a spirit type searches the type. Plain = email / WhatsApp / rachel_chat (rule 8).
+tags: [search]
+format: plain
+turns:
+  - send: reset
+  - send: "hi"
+    expect: {matches: "(?i)21"}
+  - send: "yes"
+  - send: "700 NW 1st Ave, suite 1400, Miami, FL 33136"
+    expect: {matches: "(?i)delivering to"}
+  - send: "I need 2 bottles of Don Julio Blanco Tequila 750ml"
+    expect: {contains: ["Don Julio Blanco"]}
+  - send: "show cheaper tequlla"
+    expect:
+      contains: ["Teremana"]
+      not_matches: "(?i)not finding|primary tequila|only tequila|alert our team"
+      log_contains: ["[cheaper]"]
+  - send: "can you recommend a tequila?"
+    expect:
+      matches: "(?i)teremana|casamigos|don julio|dobel|ocho|casa dragones"
+      not_matches: "(?i)not finding|alert our team|\\bno tequila"

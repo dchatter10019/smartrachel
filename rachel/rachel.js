@@ -272,6 +272,29 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           let basketNow = [];
           try { basketNow = JSON.parse(currentLineItems || '[]') || []; } catch (e) {}
           const inBasket = o => basketNow.find(li => { const a = String(li.name || '').toLowerCase(), b = String((o && o.name) || '').toLowerCase().replace(/\s*[-—]?\s*\d+(\.\d+)?\s*(ml|l)\b.*$/i, '').trim(); return b.length > 3 && (a.includes(b) || b.includes(a.replace(/\s*[-—]?\s*\d+(\.\d+)?\s*(ml|l)\b.*$/i, '').trim())); });
+          // "show cheaper tequila" with a tequila in the basket (Dec 3, DC on Slack, Miami 33136: Don Julio $56.99 in the cart; the
+          // model searched "Tequila Blanco" under a $40 it invented, then "Tequila" was routed to a recommendation that searched the
+          // word "spirits" (0 rows), then alternatives became that same recommendation — "not finding other tequila options",
+          // while Teremana Blanco $43.99 was on the shelf and found by name minutes later). In code: the basket line of that type
+          // -> a product_query for the type under THAT line's price.
+          if (/\b(?:cheaper|cheapest|less expensive|more affordable|lower[- ]?pric\w*|less pricey|inexpensive|lower cost|budget(?:-| )friendly|value)\b/i.test(String(customerMessage || '')) && basketNow.length && ['product_query', 'recommendation', 'alternatives'].includes(saInput.intent)) {
+            const { spiritType: stC } = require('./spirit-type.js');
+            const { varietalOf: vC } = (() => { try { return require('/home/ubuntu/store-agent/alternatives.js'); } catch (e) { return { varietalOf: () => '' }; } })();
+            const typeOfC = t => stC(String(t || '')) || vC(String(t || '')) || '';
+            const asked = [].concat((saInput.queries || []).map(q => q && (q.name || q.term || q.label)), saInput.occasion, (saInput.originals || []).map(o => o && o.name), customerMessage).map(typeOfC).filter(Boolean);
+            const tC = asked[0] || '';
+            const lines = tC ? basketNow.filter(li => typeOfC(li.name) === tC && parseFloat(li.price) > 0) : [];
+            if (lines.length) {
+              const ref = lines.reduce((a, li) => (parseFloat(li.price) < parseFloat(a.price) ? li : a));
+              const isSpirit = !!stC(ref.name);
+              ['occasion', 'originals', 'budget_per_bottle', 'min_price'].forEach(k => delete saInput[k]);
+              saInput.intent = 'product_query';
+              saInput.queries = [{ name: tC, category: isSpirit ? 'spirits' : 'wine', limit: 6 }];
+              saInput.max_price = Math.round((parseFloat(ref.price) - 0.01) * 100) / 100;
+              saInput._cheaperThan = ref.name;
+              console.log('[cheaper] "' + String(customerMessage).slice(0, 60) + '" -> ' + tC + ' under the basket\'s ' + ref.name + ' ($' + Number(ref.price).toFixed(2) + ') — product_query, max $' + saInput.max_price);
+            } else if (tC) console.log('[cheaper] no basket line of type ' + tC + ' — the model\'s search kept');
+          }
           if (saInput.intent === 'alternatives' && Array.isArray(saInput.originals) && saInput.originals.length && basketNow.length && saInput.originals.every(inBasket) && !(fresh && saInput.originals.some(o => nf.items.some(x => x.name === o.name)))) {
             const { varietalOf } = (() => { try { return require('/home/ubuntu/store-agent/alternatives.js'); } catch (e) { return { varietalOf: () => '' }; } })();
             const m = String(customerMessage || '').match(/\$\s*(\d+(?:\.\d+)?)/);
@@ -326,7 +349,8 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           const GENERIC_Q = /^\s*(?:(?:a|an|some|nice|good)\s+)*(?:(?:red|white|ros[eé]|sparkling|dry|sweet)\s+)?(?:wine|wines|beer|beers|spirits?|liquor|vodka|gin|rum|tequila|whiske?y|bourbon|scotch|seltzer|hard seltzer|champagne|prosecco|lager|ipa)\s*$/i;
           const specific = qs.length > 1 || qs.some(q => q && q.name && !GENERIC_Q.test(String(q.name)));
           if ((clsRec || wantsRec) && specific) console.log('[ShoppingAgent] RECOMMENDATION ROUTING skipped — specific product_query kept (' + qs.map(q => q && q.name).join(', ') + ')');
-          if ((clsRec || wantsRec) && !specific) {
+          if ((clsRec || wantsRec) && !specific && saInput._cheaperThan) console.log('[ShoppingAgent] RECOMMENDATION ROUTING skipped — a cheaper search under the basket line ' + saInput._cheaperThan);
+          if ((clsRec || wantsRec) && !specific && !saInput._cheaperThan) {
             const q = qs[0] || {};
             const cat = q.category || (/\bwine\b/.test(m) ? 'wine' : /\b(vodka|gin|rum|tequila|whisk|bourbon|scotch|spirit)/.test(m) ? 'spirits' : /\b(beer|lager|ipa|seltzer)\b/.test(m) ? 'beer' : '');
             const occ = q.name || '';
