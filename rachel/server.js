@@ -3013,8 +3013,14 @@ app.post('/chat', async (req, res) => {
       // "make it 1x Cointreau ... — $49.99 ea = $149.97" (F-0359): a typed "Nx <product>" count on ONE line, prices cut
       // first (a pasted line's "= $149.97" total is never a count; "24 x 12 OZ" is a pack, not a count).
       const noPriceQ = String(message || '').replace(/\$\s*\d[\d,.]*/g, ' ');
-      const xCountsQ = (digitMatchQ || wordMatchQ || /\n/.test(noPriceQ.trim())) ? [] : [...noPriceQ.matchAll(/(?:^|[\s(•*])(\d{1,4})\s*x\s+(?=\*?[A-Za-z])/gi)];
+      // A multi-line message counts too when exactly ONE line has the "Nx <product>" count and no other line is a list line
+      // (F-0360: "Please see the request. ...\n\n1 x Dom Perignon Champagne" read nothing -> "code MISSED order_quantity").
+      const linesQ = noPriceQ.split('\n').map(l => l.trim()).filter(Boolean);
+      const X_RE_Q = /(?:^|[\s(•*])(\d{1,4})\s*x\s+(?=\*?[A-Za-z])/i;
+      const otherListQ = linesQ.filter(l => !X_RE_Q.test(l) && /^(?:[-•*◦▪]|\d+[.)]?\s)/.test(l)).length;
+      const xCountsQ = (digitMatchQ || wordMatchQ || otherListQ) ? [] : [...noPriceQ.matchAll(/(?:^|[\s(•*])(\d{1,4})\s*x\s+(?=\*?[A-Za-z])/gi)];
       const xQ = xCountsQ.length === 1 ? parseInt(xCountsQ[0][1]) : null;
+      if (xQ && linesQ.length > 1) console.log('[qty] typed count ' + xQ + ' read from the one "Nx <product>" line of a ' + linesQ.length + '-line message');
       const patQ = digitMatchQ ? parseInt(digitMatchQ[1]) : wordMatchQ ? wordToNumQ[wordMatchQ[1]] : xQ;
       if (patQ) state.lastDetectedQty = patQ;   // until the model's reading arrives
       // The MODEL's reading of this message decides (Nov 30, DC: "build it"): ONE product added with a count = that count;

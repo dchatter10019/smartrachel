@@ -1,0 +1,14 @@
+name: fix-f-0360-typed-count-multiline
+# Dec 3 (F-0360, DC's email): "Please see the request. I am over 21. The FBO is KTEB.\n\n1 x Dom Perignon Champagne". The
+# fact reader read one product at 1; the code's typed "Nx <product>" count (F-0359) skipped every message with a line break,
+# so it read nothing -> "code MISSED order_quantity". Now ONE "Nx <product>" line in a multi-line message (no other list
+# lines) is read as the typed count. Plain = the email path's /chat (rule 8).
+format: plain
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "11 Madison Ave, New York, NY 10010"
+  - send: "Please see the request. I am over 21. The FBO is KTEB.\n\n1 x Dom Perignon Champagne"
+    expect:
+      log_contains: ["[qty] typed count 1"]
+      log_not_contains: ["code MISSED order_quantity"]
