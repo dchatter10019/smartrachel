@@ -1580,6 +1580,17 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   beers", "asked for X but you...". The Dom Pérignon -> Rosé Luminous swap in DC's "Alcohol request" thread was right (10010
   carries only that Dom). Scenario 220, qa/unit/email-quote-dec3.test.js.
 
+- Dec 4 Slack review (DC, Foodie For All 300 Park Ave 10022; iCapital order BEVVI-AI-INFO-20261204-185623), every /chat channel.
+  "show me these items" with a file's list is answered by the list (instructions.js SHOW_ASK). "place the order" right after the
+  order summary = yes ([order] ... at the order summary = yes). add-item: the one product carrying every asked word is added at
+  the count, no vintage confirm ([add-item] exact fit); an add-item options list sets lastShownProducts and its count
+  (pendingAddIntent.qty) goes to the pick; the fact reader's count when the classifier has none. A stock-short pick on one line
+  of a longer message adds the short bottles, the rest goes on ([stock] the rest of the message goes on). "For the X
+  replacement ... which would you like?" = the pick replaces X's line (swap-target.js; basket-line.js counts the line's label).
+  functions.js: stripSizeFromSearchTerm reads "750ML" (was case-sensitive); a sized search with 1-2 rows merges the size-stripped
+  search ("Jameson Irish Whiskey 750ML" found only Triple Triple); a fuzzy stand-in in another size puts its own 750 mL first.
+  The model's own "Done! Here's what changed" under the code's list is removed. Scenarios 226-229, qa/unit/slack-dec4.test.js.
+
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days
   so PDFs sent before Oct 15 still open (ask DC first; nginx).
