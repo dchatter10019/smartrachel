@@ -246,11 +246,11 @@ function validate(reading, basket, message, ctx) {
     // A revised list repeats lines that keep their count ("Red – Pinot Noir 6" on a 6x line): no change, not "6 -> 6" (Nov 16).
     // A new count the customer never stated is not applied (Nov 27 nightly, cart-cleared-idle: "need a kim crawford" with 2 in the
     // cart was read as set_qty 3 — the options list never showed and the pick "2" got "How many bottles?").
-    // ...except the lines a pick comes OUT of when an earlier message asked to move part of them ("adjust 1/3 of the white wines
+    // ...except the lines a pick comes OUT of when the MODEL read (with the earlier messages) a move of part of them ("adjust 1/3 of the white wines
     // for rose" -> "go with Gérard Bertrand": 7 rosé in, 11 + 10 white -> 7 + 7; Dec 4, DC's email added the 7 and kept 21 white).
-    // Allowed only when the line goes DOWN, the same reading adds / swaps in a counted product, and the lines' total drop is no
-    // more than that count.
-    const partMove = ((ctx && ctx.earlier) || []).some(t => /\b\d\s*\/\s*\d\b|\b(?:half|a third|one third|a quarter)\b|\b\d{1,3}\s+of\s+(?:the|our|my|those|these)\b/i.test(String(t)));
+    // The code checks only the numbers: the line goes DOWN, the same reading adds / swaps in a counted product, and the lines'
+    // total drop is no more than that count.
+    const partMove = !!((ctx && ctx.earlier) || []).length;   // the model saw the earlier messages; the code checks only the numbers
     const addIn = (reading.ops || []).filter(x => (x.op === 'add' || x.op === 'replace') && (+x.qty > 0)).reduce((a, x) => a + (+x.qty), 0);
     const dropAll = (reading.ops || []).filter(x => x.op === 'set_qty' && basket[(x.line || 0) - 1]).reduce((a, x) => a + Math.max(0, (Number(basket[x.line - 1].qty || basket[x.line - 1].quantity) || 1) - (+x.qty || 0)), 0);
     const curQ = index >= 0 && basket[index] ? (Number(basket[index].qty || basket[index].quantity) || 1) : 0;

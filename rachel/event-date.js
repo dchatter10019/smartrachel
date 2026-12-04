@@ -27,10 +27,7 @@ function build(mi, day, year, now) {
 
 // -> { text, changed, moved, why }   text = what the PDF prints.
 function normalizeEventDate(raw, now = new Date()) {
-  // A FRACTION is never a date: "adjust 1/3 of the white wines for rose" printed January 3, 2027 on three PDFs (Dec 4, DC's email,
-  // Foodie For All — the event is December 9). "N/M of|rd|th|nds|the ..." and "half / a third" wording are removed first.
-  const s = String(raw || '').replace(/\b\d{1,2}\s*\/\s*\d{1,2}(?:\s*(?:st|nd|rd|th|rds|ths|nds))?\s+(?:of|the|from|for|in|to|more|less|fewer)\b/gi, ' ')
-    .replace(/\b\d{1,2}\s*\/\s*\d{1,2}\s*(?:rd|th|rds|ths|nds)\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  const s = String(raw || '').replace(/\s+/g, ' ').trim();
   if (!s) return { text: '', changed: false };
   let m = s.match(new RegExp('\\b' + WD_RE + MON_RE + '\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b', 'i'));
   let r = m && build(monthIndex(m[1]), +m[2], m[3] ? +m[3] : null, now);
@@ -134,7 +131,20 @@ function parseProposalFieldEdit(msg, savedDate, now = new Date()) {
 // The event date stated in a quote email, or ''. Real bug (Oct 1, QA email-quote-list): cta.DATE_RE matched "Sun" in
 // "2 x Sun Cruiser Ice tea Variety pack" and every PDF of that quote said "Event Date(s): Sun". Item lines (a
 // quantity first) are skipped; a weekday counts only as a full name after on/this/next/for ("on Saturday").
+// The MODEL confirms a date the patterns find in a customer's text (rule 11, Dec 4: "adjust 1/3 of the white wines" was read as
+// January 3 and printed on three PDFs). server.js registers dateCheck(text) -> false when the fact reader read that text and
+// found no date, undefined when it hasn't read it (the patterns stand, as before).
+let dateCheck = null;
+function setDateCheck(fn) { dateCheck = typeof fn === 'function' ? fn : null; }
+function modelSaysNoDate(text, d) {
+  try { if (d && dateCheck && dateCheck(String(text || '')) === false) { console.log('[event-date] ' + JSON.stringify(d) + ' NOT used — the model reads no date in ' + JSON.stringify(String(text).replace(/\s+/g, ' ').slice(0, 80))); return true; } } catch (e) {}
+  return false;
+}
 function findEventDateIn(text, now = new Date()) {
+  const dF = findEventDateIn0(text, now);
+  return modelSaysNoDate(text, dF) ? '' : dF;
+}
+function findEventDateIn0(text, now = new Date()) {
   // A forwarded email's header ("Date: Sat, Nov 14, 2026 at 2:09 AM", "On Sat, Nov 14 ... wrote:") is when it was SENT,
   // never the event. Real (Nov 13, DC forwarding Eterra Kitchen): both quotes were dated November 14 (the forward), not
   // "delivery on Tuesday, November 17" / "the requested delivery date is Thursday, November 19th".
@@ -157,6 +167,7 @@ function findEventDateIn(text, now = new Date()) {
 // Every date a text states, one per line (same lines findEventDateIn reads: no item lines, no forward headers) -> [text].
 function datesIn(text, now = new Date()) {
   const out = [];
+  if (dateCheck && (() => { try { return dateCheck(String(text || '')) === false; } catch (e) { return false; } })()) return out;
   String(text || '').split(/\r?\n/).forEach(l => {
     if (!/\d/.test(l) || /^\s*(?:[-•*·]\s*)?\d+\s*(?:x\b|×|\s+[A-Za-z])/i.test(l) || /^\s*\*?(?:date|sent|from|to|cc|bcc):\*?\s/i.test(l) || /^\s*On\s.{6,80}\bwrote:\s*$/i.test(l)) return;
     const d = normalizeEventDate(l, now);
@@ -195,4 +206,4 @@ function proposalRequestFields(msg, now = new Date()) {
   return out.client || out.date ? out : null;
 }
 
-module.exports = { normalizeEventDate, parseProposalFieldEdit, findEventDateIn, proposalRequestFields, datesIn };
+module.exports = { normalizeEventDate, parseProposalFieldEdit, findEventDateIn, proposalRequestFields, datesIn, setDateCheck };

@@ -555,14 +555,13 @@ async function executeTool(name, input) {
       const priceRange = (qMin || qMax) ? { min: qMin, max: qMax || 999999 } : { min: 0, max: 999999 };
       if (qMin || qMax) console.log('[product_query] ' + JSON.stringify(q.name || q.term || q.label || '') + ' price range $' + qMin + ' - ' + (qMax ? '$' + qMax : 'any'));
       // Support both {name} and {term/label} formats
-      // Describing words are not product words (Dec 4, DC's Foodie For All email, 10012): "still rose wine 750 mL" searched
-      // "still" -> Smartwater / Liquid Death, and "still" became a producer word every rosé lacked. The kind they ask for
-      // (still = not sparkling) is applied below as a wine-kind filter; cheap / cheapest is the price order below.
+      // What the customer meant comes from the MODEL's query fields (rule 11, Dec 4): producer ("" = no producer, a kind / style ask),
+      // still / sparkling, cheapest. The name is searched as the model wrote it.
       const askedText = String(q.name || q.term || q.label || '');
-      const notSparkling = /\b(?:still|non[- ]?sparkling|not sparkling|no(?:t)? bubbles|table wine)\b/i.test(askedText + ' ' + String(q.label || ''));
-      const cheapAsk = !!input._cheaperThan || /\b(?:cheap(?:er|est)?|inexpensive|affordable|budget|least expensive|lowest price|value)\b/i.test(askedText + ' ' + String(q.label || ''));
-      let searchName = askedText.replace(/\b(?:still|non[- ]?sparkling|not sparkling|table|cheap(?:er|est)?|inexpensive|affordable|least expensive|lowest priced?|budget|decent|good|nice|value)\b/gi, ' ').replace(/\s+/g, ' ').trim() || askedText;
-      if (searchName !== askedText) console.log('[product_query] describing words left out of the search: ' + JSON.stringify(askedText) + ' -> ' + JSON.stringify(searchName));
+      const notSparkling = q.still === true;
+      const cheapAsk = !!input._cheaperThan || q.cheapest === true;
+      const producerGiven = typeof q.producer === 'string';
+      const searchName = askedText;
       const fallbacks = q.fallback_terms || [];
       // Fetch at least 12 rows: Bevvi lists a brand's specialty bottles first, so with limit 3
       // "Don Julio Tequila 750 mL" (zip 33409, Sep 29) returned Primavera / Rosado / Alma Miel and
@@ -602,7 +601,8 @@ async function executeTool(name, input) {
       // customer's words. Only for the main search's rows (a fallback_terms search is still judged by searchName).
       const matchName = (raw === mainRaw && raw.searchedAs) || searchName;
       if (matchName !== searchName) console.log('[product_query] relevance judged on the searched text ' + JSON.stringify(matchName) + ' (typed ' + JSON.stringify(searchName) + ')');
-      let rm = require(RACHEL_DIR + '/search-match.js').rankByMatch(matchName, coreRank);
+      let rm = require(RACHEL_DIR + '/search-match.js').rankByMatch(producerGiven && !q.producer.trim() ? '' : matchName, coreRank);
+      if (producerGiven && !q.producer.trim()) console.log('[product_query] ' + JSON.stringify(askedText) + ' — the model read no producer: a general ask');
       // A MIXER asked for by name (mixers.js: Coke, OJ, tonic...) with no spirit in the query is never answered with an
       // alcoholic product that carries its word — Oct 8 (connector): "Coca-Cola" -> "Jack Daniel's & Coca-Cola" as found.
       try {
@@ -692,11 +692,11 @@ async function executeTool(name, input) {
       // — VieVité, Wölffer, Miraval, Gérard Bertrand, Hampton Water were in the same 12 rows). A sparkling ask keeps sparkling.
       // General = no producer named: no key words, or only kind / type words ("rose", "tequila").
       const DTg = require(RACHEL_DIR + '/drink-type.js');
-      const generalAsk = !(rm.key && rm.key.length) || rm.key.every(w => DTg.typeOf({ name: w }) !== '');
+      const generalAsk = producerGiven ? !q.producer.trim() : (!(rm.key && rm.key.length) || rm.key.every(w => DTg.typeOf({ name: w }) !== ''));
       try {
         const DTk = DTg;
         const kind = DTk.typeOf({ name: searchName });
-        const wantsBubbles = /\b(?:sparkling|champagne|prosecco|cava|brut|bubbl\w*|cremant|spumante)\b/i.test(askedText);
+        const wantsBubbles = q.sparkling === true || kind === 'sparkling';
         if (['rose', 'red', 'white'].includes(kind) && !wantsBubbles && generalAsk && rm.products.length) {
           const same = rm.products.filter(p => DTk.typeOf(p) === kind && !/liquor|spirit|beer|seltzer|mixer/i.test(String(p.category || ''))), other = rm.products.filter(p => same.indexOf(p) < 0);
           if (same.length && other.length) { console.log('[product_query] ' + JSON.stringify(askedText) + ' is ' + (notSparkling ? 'a still ' : 'a ') + kind + ' wine ask — left out ' + other.length + ' of another kind: ' + other.slice(0, 5).map(p => p.name + ' (' + (DTk.typeOf(p) || '?') + ')').join(' | ')); rm.products = same; }

@@ -57,7 +57,7 @@ const ALL_TOOLS = [
         intent:    { type: "string", enum: ["product_query","menu_build","custom_list","recommendation","alternatives","place_order","generate_proposal","order_history","confirm_substitute","show_basket","update_quantity"] },
         zip:       { type: "string", description: "Delivery zip code" },
         email:     { type: "string", description: "Customer email" },
-        queries:   { type: "array",  description: "For product_query: [{name, category, limit, quantity}] — quantity = how many the customer said they need (\"50 bottles of vodka\"); results then fit the store's stock" },
+        queries:   { type: "array",  description: "For product_query: [{name, category, limit, quantity, producer, still, sparkling, cheapest}] — quantity = how many the customer said they need (\"50 bottles of vodka\"); results then fit the store's stock. name = only the words to search for (the product, kind, grape, size) — never describing words like still / cheap / decent / good. producer = the producer or brand the customer named (\"Gerard Bertrand\", \"Tito's\"); \"\" when they named none (a kind or style ask: \"still rosé\", \"a cheap tequila\", \"IPA\"). still = true when they want non-sparkling wine; sparkling = true when they want sparkling; cheapest = true when they want the cheapest / cheaper ones first." },
         originals: { type: "array",  description: "For alternatives: the products the customer asked for that this store does not carry — [{name, category}], names exactly as the customer gave them. Alternatives are the SAME TYPE as the original (an aperitif for an aperitif, sparkling for sparkling). Only when the customer explicitly asks for another type (\"a sparkling wine close to Lillet's price\") add type: aperitif | fortified | sparkling | rose | red | white." },
         guests:    { type: "number", description: "For menu_build/custom_list" },
         hours:     { type: "number", description: "For menu_build/custom_list — event duration in hours. Use this OR drinks_per_person, not both; if the customer gives drinks-per-person directly, omit hours entirely." },
@@ -289,7 +289,7 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
               const isSpirit = !!stC(ref.name);
               ['occasion', 'originals', 'budget_per_bottle', 'min_price'].forEach(k => delete saInput[k]);
               saInput.intent = 'product_query';
-              saInput.queries = [{ name: tC, label: 'cheapest ' + tC, category: isSpirit ? 'spirits' : 'wine', limit: 6 }];   // label: the cheapest first (Dec 4)
+              saInput.queries = [{ name: tC, producer: '', cheapest: true, category: isSpirit ? 'spirits' : 'wine', limit: 6 }];
               saInput.max_price = Math.round((parseFloat(ref.price) - 0.01) * 100) / 100;
               saInput._cheaperThan = ref.name;
               console.log('[cheaper] "' + String(customerMessage).slice(0, 60) + '" -> ' + tC + ' under the basket\'s ' + ref.name + ' ($' + Number(ref.price).toFixed(2) + ') — product_query, max $' + saInput.max_price);
@@ -967,8 +967,12 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           const notFound = [], checked = [];
           for (const r of result.results) {
             const qname = (r && (r.query || r.name)) || '';
-            const key = SM.keyOf(qname);
-            if (!key.length) continue;   // generic query ("Chardonnay", "red wine") — nothing to verify
+            // The model's own reading of the query (rule 11, Dec 4): producer "" = a kind / style ask, nothing to verify; a producer
+            // = its words must be carried. No producer field = the query's distinctive words, as before.
+            const qIn = (Array.isArray(saInput.queries) && saInput.queries.find(q => q && (q.name === qname || q.term === qname))) || {};
+            const general = typeof qIn.producer === 'string' && !qIn.producer.trim();
+            const key = general ? [] : SM.keyOf(qname);
+            if (!key.length) { if (general) console.log('[not-found] ' + JSON.stringify(qname) + ' — the model read no producer: a general ask, nothing to verify'); continue; }
             checked.push(qname);
             // searched_as = the wine's own name, searched alone by product_query when the producer isn't in the store's
             // name ("Orin Swift Prisoner" -> "The Prisoner Napa Valley Red Blend"; F-0089) — rows carrying it are the product.

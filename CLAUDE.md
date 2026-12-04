@@ -397,6 +397,15 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
    search-normalize work). Tell DC what went live (what, when, commit) in the same message. Rule 2 stands (real orders,
    real emails/messages, systemd units, nginx, secrets still need DC), and so does rule 9 (warn about Voiceflow).
 
+11. THE MODEL READS EVERY MESSAGE, THE CODE NEVER INTERPRETS WORDING (DC, repeated Nov 14 / Nov 25 / Nov 30; Dec 4: "for all
+   conversations use the LLM to decipher the intent and then call appropriate tool.. you are ignoring it and making the system
+   buggy which is not acceptable"). Every customer message's meaning — intent, which line / product, counts, dates, prices and
+   limits, yes/no, "cheaper", what a pick replaces — comes from the model's structured reading; the code validates it (numbers
+   exist, counts in range, quote in the message) and calls the tool. NEVER fix a misread by adding or extending a regex / word
+   list: give the reader the missing context or fix its prompt / schema. Regex only for mechanical parsing (catalog sizes / packs /
+   prices, Slack markup, phone / zip formats) and as a logged fallback when the model gives no answer. This overrides rule 6's
+   "handle it in code" for READING; rule 6 still holds for ACTING. Applies to the overnight fixer too.
+
 ## Debug-and-fix loop (spec: "Rachel — Automated Debug-and-Fix Loop", Sep 29)
 - Step 1 staging: done (see Staging above). Step 2 monitor: ops/monitor.py (thresholds ops/monitor.yaml) reads the logs,
   events.jsonl, qa/runs/*/summary.json, the watchdog log and the six services' state; appends findings to
@@ -1625,22 +1634,23 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   (10012) looks mispriced.
 
 - Dec 4 email, later (DC, same Foodie For All thread: "it could not swap out the quantities, it added more quantity.. also it could
-  not find cheaper rose when I asked it to"), every /chat channel. (1) PART SWAP: "adjust 1/3 of the white wines for rose" ->
-  options -> "go with Gérard Bertrand" ADDED 7 and kept 21 white — the edit reader saw only Rachel's last question. It now gets
-  the customer's last 3 messages (server.js earlierCustomerMessages -> erCtx.earlier); its prompt: a part-move with nothing chosen
-  yet changes nothing; the pick that completes it adds the product AND lowers the lines it comes out of; validate() lets a set_qty
-  with no count in the message through only then (earlier message has a fraction / half / "N of the", the line goes down, the
-  drop <= the count added; [edit-reader] set_qty ... the part an earlier message moves). (2) CHEAPER: "Do you have cheaper Rose"
-  (routed recommend) got no search and "Gérard Bertrand is already the cheapest" — server.js [cheaper] now decides the search in
-  code (scriptedToolCall product_query of the kind named after the cheaper word, under the cheapest cart line of that kind,
-  label "cheapest ...", narrate); rachel.js [cheaper] keeps the "cheapest" label and reads saInput.category; shopping-agent
-  treats _cheaperThan as a cheapest ask. (3) search-match.js FILLERW: still / dry / table / crisp / cheap... are never producer
-  words — "still rose wine" made Rachel's [not-found] drop 6 still rosés. (4) A FRACTION is never a date: event-date.js
-  normalizeEventDate removes "N/M of|the|rd..." — "1/3 of the white wines" printed January 3, 2027 on three PDFs (the thread's
-  prefill replaces it on the next email). (5) fact-reader: a product's price the customer mentions ("I see you have Dark Horse
-  at $10.77") is not a bottle limit (prompt + bottleShape LIMIT_WORDS); a saved model-read limit that fails the rule is dropped
-  at the next turn ([bottle-price] saved limit ... dropped). Scenario 231, qa/unit/dec4-email-rose.test.js. Catalog: "Wölffer
-  Estate Wine - 750 ML" $4.39 (10012) is filed as rosé and sorts first in a cheapest-rosé list — looks mispriced (data).
+  not find cheaper rose when I asked it to"; then "I really dont want the regex screwing this up" -> rule 11). Every /chat channel.
+  All of it is the MODEL's reading, the code checks numbers and acts — no wording patterns:
+  (1) PART SWAP: the edit reader now gets the customer's last 3 messages (server.js earlierCustomerMessages -> erCtx.earlier);
+  its prompt: a part-move with nothing chosen yet changes nothing; the pick that completes it adds the product AND lowers the
+  lines it comes out of. validate() lets such a set_qty (no count in the message) through only on numbers: the line goes down,
+  the reading adds a counted product, total drop <= the count added ([edit-reader] set_qty ... the part an earlier message moves).
+  (2) CHEAPER: fact-reader key cheaper {kind} (enum) -> server.js [cheaper] scripted product_query of that kind (producer "",
+  cheapest, still for wine kinds) under the cheapest cart line of that kind, narrate ("[cheaper] the model read a cheaper X ask").
+  (3) SEARCH: product_query queries carry the model's producer ("" = a kind / style ask), still, sparkling, cheapest (rachel.js
+  tool schema). shopping-agent: producer "" = general ask (no producer-word relevance drop, wine-kind filter, price spread),
+  still / sparkling / cheapest from the fields; rachel.js [not-found] skips producer "" queries. No field = the old reading.
+  (4) DATES: a date event-date.js's patterns find in a customer text is used only if the fact reader reads a date there too
+  (server.js DATE_CONFIRM / confirmDates for every thread email and every chat message; event-date.js setDateCheck; unread =
+  the patterns; "[event-date] ... the model reads no date — not used", reader_gap event_date). "1/3 of the white wines" had
+  printed January 3, 2027 on three PDFs. (5) A per-bottle limit is the fact reader's (prompt: a product's price the customer
+  mentions is not a limit); a saved model limit is re-read by the model once and dropped when it reads none. Scenario 231,
+  qa/unit/dec4-email-rose.test.js. Catalog: "Wölffer Estate Wine - 750 ML" $4.39 (10012) is filed as rosé — looks mispriced.
 
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days

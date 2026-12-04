@@ -1710,6 +1710,23 @@ async function knownAddressFor(sessionKey, text, frOpts) {
     return out;
   } catch (e) { return null; }
 }
+// DATE CONFIRM (rule 11, Dec 4): text -> the date the fact reader reads in it ('' = none). event-date.js asks it before using a
+// date its patterns found ("adjust 1/3 of the white wines" was January 3 on three PDFs); unread text = the patterns, as before.
+const DATE_CONFIRM = new Map();
+require('./event-date.js').setDateCheck(t => (DATE_CONFIRM.has(t) ? !!DATE_CONFIRM.get(t) : undefined));
+async function confirmDates(texts, isQA) {
+  const ED = require('./event-date.js');
+  for (const t of new Set((texts || []).map(x => String(x || '')))) if (DATE_CONFIRM.get(t) === '') console.log('[event-date] the model read no date in ' + JSON.stringify(t.replace(/\s+/g, ' ').slice(0, 100)) + ' (read before) — the patterns\' date is not used');
+  await Promise.all([...new Set((texts || []).map(t => String(t || '')).filter(t => t && !DATE_CONFIRM.has(t)))].map(async t => {
+    ED.setDateCheck(null); const d = ED.findEventDateIn(t); ED.setDateCheck(tt => (DATE_CONFIRM.has(tt) ? !!DATE_CONFIRM.get(tt) : undefined));
+    if (!d) return;   // the patterns found none: nothing to confirm
+    const FR = require('./fact-reader.js'), f = await FR.factsFor(t, { qa: isQA }).catch(() => null);
+    if (!f) return;   // no reading (timeout / not read): the patterns stand
+    DATE_CONFIRM.set(t, f.event_date || '');
+    if (DATE_CONFIRM.size > 3000) DATE_CONFIRM.delete(DATE_CONFIRM.keys().next().value);
+    if (!f.event_date) { console.log('[event-date] the patterns read ' + JSON.stringify(d) + ', the model reads no date — not used: ' + JSON.stringify(t.replace(/\s+/g, ' ').slice(0, 100))); FR.gap('event_date', 'DISAGREE', d, null, { said: t.slice(0, 300), qa: isQA }); }
+  }));
+}
 function threadEventDate(sessionKey) {
   const ED = require('./event-date.js');
   const list = threadCustomerEmails(sessionKey);
@@ -1770,22 +1787,24 @@ async function callRachel({ sessionKey, message, context, format, gbrainContext,
   // message; with a cart line of that kind the search is under that line's price; product_query lists the cheapest first.
   try {
     const stC = getState(sessionKey), msgC = String(message || '');
-    const CHEAP = /\b(?:cheaper|cheapest|less expensive|more affordable|lower[- ]priced|less pricey|inexpensive|budget[- ]friendly)\b/i;
-    if (!scriptedToolCall && CHEAP.test(msgC) && stC.step === 'ready' && stC.zip && !stC.orderStep && !stC.proposalStep && msgC.length < 600) {
+    // The MODEL reads whether this is a cheaper ask and of which kind (fact reader "cheaper", rule 11); the code finds the cart line
+    // and runs the search.
+    const chR = (!scriptedToolCall && stC.step === 'ready' && stC.zip && !stC.orderStep && !stC.proposalStep) ? (((await require('./fact-reader.js').factsFor(msgC, { qa: STAGING.QA_MODE || /^qa-/i.test(String(sessionKey)) }).catch(() => null)) || {}).cheaper || null) : null;
+    if (chR && chR.kind && chR.kind !== 'other') {
       const DTc = require('./drink-type.js');
-      const after = (msgC.match(/\b(?:cheaper|cheapest|less expensive|more affordable|lower[- ]priced|less pricey|inexpensive|budget[- ]friendly)\s+(?:options?\s+(?:for|of)\s+|kind of\s+|type of\s+)?(?:the\s+|a\s+|an\s+)?([a-zà-ÿ' -]{3,40})/i) || [])[1] || '';
-      let kind = DTc.typeOf({ name: after }) || DTc.typeOf({ name: (msgC.match(/\b(?:ros[eé]|red|white|sparkling|champagne|prosecco|tequila|vodka|gin|rum|bourbon|whiske?y|scotch|mezcal|cognac|brandy)\b/i) || [])[0] || '' });
+      const kind = DTc.typeOf({ name: chR.kind });
+      if (!kind) console.log('[cheaper] the model read a cheaper ' + chR.kind + ' ask — no catalog kind for it, left to the model');
       if (kind && !/^(?:aperitif|fortified)$/.test(kind)) {
         let cart = []; try { cart = JSON.parse(stC.lastLineItems || '[]') || []; } catch (e) {}
         const ofKind = cart.filter(li => DTc.typeOf(li) === kind && parseFloat(li.price) > 0);
         const term = DTc.searchTerm(kind) || kind;
         const isSpirit = /^spirit:/.test(kind);
-        const q = { name: term, label: 'cheapest ' + term, category: isSpirit ? 'spirits' : 'wine', limit: 6 };
+        const q = { name: term, producer: '', cheapest: true, still: ['rose', 'red', 'white'].includes(kind), category: isSpirit ? 'spirits' : 'wine', limit: 6 };
         const inp = { intent: 'product_query', zip: stC.zip, email: email || '', queries: [q] };
         let ref = null;
         if (ofKind.length) { ref = ofKind.reduce((a, li) => (parseFloat(li.price) < parseFloat(a.price) ? li : a)); inp.max_price = Math.round((parseFloat(ref.price) - 0.01) * 100) / 100; }
         scriptedToolCall = { name: 'ShoppingAgent', input: inp, narrate: true };
-        console.log('[cheaper] "' + msgC.slice(0, 60).replace(/\n/g, ' ') + '" -> a search for ' + term + ' in code, cheapest first' + (ref ? ', under the cart\'s ' + ref.name + ' ($' + Number(ref.price).toFixed(2) + ')' : ' (no cart line of that kind)'));
+        console.log('[cheaper] the model read a cheaper ' + chR.kind + ' ask in "' + msgC.slice(0, 60).replace(/\n/g, ' ') + '" -> a search for ' + term + ' in code, cheapest first' + (ref ? ', under the cart\'s ' + ref.name + ' ($' + Number(ref.price).toFixed(2) + ')' : ' (no cart line of that kind)'));
       }
     }
   } catch (e) { console.log('[cheaper] not used (' + e.message + ')'); }
@@ -2330,6 +2349,7 @@ app.post('/chat', async (req, res) => {
       // (3) every reply checked: a question the thread already answers is logged + recorded for the nightly fixer.
       try {
         const TF = require('./thread-facts.js');
+        await confirmDates((EMAIL_THREAD_EMAILS.get(String(session_id)) || []).map(e => e.text), isQA);
         const facts = TF.gather(EMAIL_THREAD_EMAILS.get(String(session_id)), { subject: context && context.email_subject, senderName: context && context.user_name, senderEmail: context && context.user_email });
         EMAIL_THREAD_FACTS.set(String(session_id), facts);
         const ks = Object.keys(facts);
@@ -2696,6 +2716,7 @@ app.post('/chat', async (req, res) => {
   // started here (no wait), awaited only where a fact is needed and the code found nothing.
   const FR = require('./fact-reader.js');
   const frCtx = { session: sessionKey, channel: format === 'plain' ? 'email' : (format || 'slack'), qa: !!isQA, said: message };
+  if (!/^__/.test(String(message || ''))) await confirmDates([message], isQA);   // a date the patterns find in this message is used only if the model reads one too
   if (!/^__/.test(String(message || ''))) FR.factsFor(message, { qa: isQA }).then(f => {
     // The event this conversation is for (guests, hours, budget, date, time) — kept for a saved basket (basket-event.js; DC, Dec 3).
     try { const stEM = getState(sessionKey), chEM = require('./basket-event.js').remember(stEM, f, require('./event-date.js').normalizeEventDate);
@@ -2712,7 +2733,16 @@ app.post('/chat', async (req, res) => {
   if (!/^__/.test(String(message || ''))) { try { ER.read(message, erCtx()).catch(() => null); } catch (e) {} }
   // A per-bottle limit the model read from a product's price the customer mentioned (before the Dec 4 guard) is dropped: it would cap
   // every later wine search ("I see you have Dark Horse at $10.77 and La Vieille Ferme at $10.99" -> wine $10.77-$10.99, DC's email).
-  try { const stBX = getState(sessionKey); if (stBX.bottlePrice && stBX.bottlePrice.via === 'model' && !FR.bottleShape(stBX.bottlePrice, stBX.bottlePrice.said)) { console.log('[bottle-price] saved limit $' + stBX.bottlePrice.max + ' dropped — read from a product\'s price, not a limit: ' + JSON.stringify(stBX.bottlePrice.said)); delete stBX.bottlePrice; saveFlowState(); } } catch (e) {}
+  // The model re-reads the words a saved model limit came from (once per text, memoized); no limit read now = dropped.
+  try {
+    const stBX = getState(sessionKey), bpX = stBX.bottlePrice;
+    if (bpX && bpX.via === 'model' && bpX.said && !bpX.recheckedAt) {
+      const fX = await FR.factsFor(bpX.said, { qa: isQA }).catch(() => null);
+      if (fX && !fX.bottle_price) { console.log('[bottle-price] saved limit $' + bpX.max + ' dropped — the model reads no limit in ' + JSON.stringify(bpX.said)); delete stBX.bottlePrice; }
+      else if (fX) bpX.recheckedAt = Date.now();
+      saveFlowState();
+    }
+  } catch (e) {}
   try {
     let bp = require('./bottle-price.js').read(message, { context: String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || '') });
     if (!/^__/.test(String(message || '')) && /\$\s?\d|\b(?:bucks|dollars|usd)\b/i.test(String(message || ''))) {

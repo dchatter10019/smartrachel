@@ -32,6 +32,7 @@ Keys:
 "guests": number — the head count the message states ("1000 ppl", "for 80 people", "35-40 guests" -> 40).
 "hours": number — how long the event runs ("2 hours", "4-7 pm" -> 3).
 "event_time": string — the time the EVENT starts, or its start-end range, as clock times ("6-9pm" -> "6:00 PM - 9:00 PM", "starts at 7" -> "7:00 PM", "3 PM-6 PM" -> "3:00 PM - 6:00 PM"); add the time zone only if written. Not a delivery window the customer asks for ("deliver between 1-3pm").
+"cheaper": {"kind":string} — the customer asks for a cheaper / less expensive / more affordable option of a kind of drink ("do you have cheaper rose?" -> {"kind":"rose"}; "anything less pricey in tequila?" -> {"kind":"tequila"}). kind = one of: rose, red, white, sparkling, tequila, vodka, gin, rum, whiskey, bourbon, scotch, mezcal, cognac, brandy, beer, seltzer, other. A price LIMIT goes in bottle_price, not here.
 "budget": {"total":number,"per_person":number} — the event's / order's drinks budget the customer states: a total ("budget is $1,500") or per person ("$35 a person", "6 per person" next to a head count). Never a per-bottle price.
 "drink_rate": {"per_person":number,"per_hour":boolean} — a drinks-per-person rate the customer states. A "consumption rate" or "N drinks per person" with no hour word is for the WHOLE event (per_hour false): "Your consumption rate was approx 1.5 drinks" -> {"per_person":1.5,"per_hour":false}. per_hour true ONLY when the customer says per hour / an hour / hourly.
 "drink_types": ["wine"|"beer"|"seltzer"|"spirits"|"cocktails"|"non_alcoholic"|"mixers"] — the kinds of drinks the customer ASKS to serve or buy in this message. A brand counts as its kind: White Claw / High Noon / Truly = seltzer (never wine), Stella / Yuengling = beer. Stock they already HAVE is not asked for.
@@ -71,6 +72,7 @@ const TOOL = { name: 'facts', description: 'The facts the customer message state
   on_hand: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, qty: num, unit: { type: 'string' } }, required: ['name'] } },
   brand_choices: { type: 'array', items: { type: 'object', properties: { type: { type: 'string' }, brands: { type: 'array', items: { type: 'string' } }, qty: num, size: { type: 'string' } }, required: ['type', 'brands'] } },
   adds: { type: 'array', items: { type: 'object', properties: { product: { type: 'string' }, qty: num, unit: { type: 'string', enum: ['bottles', 'cases', 'packs', 'cans'] } }, required: ['product', 'qty'] } },
+  cheaper: { type: 'object', properties: { kind: { type: 'string', enum: ['rose', 'red', 'white', 'sparkling', 'tequila', 'vodka', 'gin', 'rum', 'whiskey', 'bourbon', 'scotch', 'mezcal', 'cognac', 'brandy', 'beer', 'seltzer', 'other'] } }, required: ['kind'] },
   complaint: { type: 'boolean' }, proposal_request: { type: 'boolean' } } } };
 const memo = new Map();   // text -> { at, p }
 async function callModel(text, opts) {
@@ -128,7 +130,6 @@ function feesShape(f) {
 // A line that only carries a product's own price — a pasted basket / option line ("3x KJ Chardonnay — $15.74 ea = $47.22",
 // "Gaffel Kölsch — 4x 16 OZ — $18.99"). Its price is never a per-bottle limit.
 const PRICED_LINE = /\$\s?\d[\d,]*(?:\.\d+)?\s*(?:ea|each|\/(?:bottle|btl|case|pack))\b|=\s*\$\s?\d|^\s*[•*\-]?\s*\d+\s*x\s|\s[—–-]\s*\$\s?\d[\d,]*(?:\.\d+)?\s*\**\s*$/i;
-const LIMIT_WORDS = /\b(?:under|below|up to|no more than|not more than|not (?:go |be )?(?:over|above|more|exceed)|shouldn'?t (?:be|cost|go)|should not|max(?:imum)?|at most|around|about|roughly|approximately|within|budget|limit|cap|less than|cheaper than|range|between|per bottle|a bottle|each bottle|average|avg|target|no higher|or less|tops)\b/i;
 function bottleShape(b, said) {
   if (!b || typeof b !== 'object' || !(+b.max > 0)) return null;
   // Nov 21 (DC, Slack): a brief pasting "3x Le Grand Courtage ... — $23.09 ea" was read as "wine up to $23.09 a bottle" and
@@ -138,9 +139,6 @@ function bottleShape(b, said) {
     const lines = String(said).split(/\n/), rest = lines.filter(l => !PRICED_LINE.test(l)).join('\n');
     if (lines.some(l => PRICED_LINE.test(l) && hasV(l)) && !hasV(rest)) { console.log('[fact-reader] bottle_price $' + v + ' NOT used — it is a pasted line\'s own price'); return null; }
   }
-  // Dec 4 (DC's email, 10012): "I see you have Dark Horse at $10.77 and La Vieille Ferme at $10.99" was kept as "wine $10.77-$10.99
-  // a bottle" for the conversation — those are products' prices. A limit has a limit word; prices named "X at $N" with none are not one.
-  if (said && !LIMIT_WORDS.test(String(said)) && /\b(?:at|for|is|are|costs?|priced at)\s+\$\s?\d/i.test(String(said))) { console.log('[fact-reader] bottle_price $' + b.max + ' NOT used — a product\'s price the customer mentioned, no limit word'); return null; }
   return { category: b.category === 'spirits' ? 'spirits' : 'wine', max: +b.max, min: +b.min > 0 && +b.min < +b.max ? +b.min : 0, said: String(said || '').replace(/\s+/g, ' ').slice(0, 100), via: 'model' };
 }
 
