@@ -1,0 +1,25 @@
+name: email-event-white-beer-seltzer
+# Dec 3 (DC's email "Request for a Quote", Foodie For All, 192 Mercer St 10012). "White wines, beer, hard seltzer for 70 people",
+# $650, delivery 12/9 2-4pm: the mix question said "white or beer?" with no event length (the delivery window was read as the
+# length), "Equal quantities" got "how many hours?" + "I haven't done these yet: <maps link> / Menu Items / Client Budget", the
+# package had 12 red wines, its beer was Simply Spiked (a spiked lemonade), "Add beers as well" got "I couldn't find beers", and
+# "a different type of beer" offered Cayman Jack margaritas. Plain = the email path's /chat (rule 8).
+tags: [event]
+format: plain
+turns:
+  - send: reset
+  - send: "*Address: *192 Mercer Street Floor 6 New York NY 10012\n*Delivery Date: *12/9\n*Delivery Time: *2-4pm\n*Menu Items: *White wines, beer, hard seltzer for 70 people\n*Client Budget: *$650\n\nI am over 21"
+    expect:
+      matches: "(?is)seltzer.*how long"
+      not_contains: ["haven't done"]
+  - send: "Equal quantities, 2 hours"
+    expect:
+      not_contains: ["haven't done", "Simply Spiked", "Seagram", "Cayman", "Merlot", "Cabernet", "Pinot Noir", "Red:"]
+      matches: "(?is)beer.*seltzer|seltzer.*beer"
+      log_contains: ["even mix with hard seltzer"]
+  - send: "Add beers as well"
+    expect:
+      not_contains: ["couldn't find beers", "Simply Spiked", "Seagram"]
+  - send: "Search for a different type of beer, you can give a 12 pack as well"
+    expect:
+      not_contains: ["Simply Spiked", "Cayman Jack", "Seagram", "Mike's Hard", "couldn't find"]

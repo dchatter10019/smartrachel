@@ -2327,7 +2327,12 @@ app.post('/chat', async (req, res) => {
         const stQ = getState(String(session_id));
         let cartQ = []; try { cartQ = JSON.parse(stQ.lastLineItems || '[]'); } catch (e) {}
         const cutCount = l => /^\s*(?:[-•*·]\s+\S|\d{1,4}\s*(?:x|×)\s*\S)|\S.*\s[–—-]\s*\d{1,4}\s*(?:x\s*)?(?:bottles?|btls?|cans?|cases?|packs?)\b/i.test(l);
-        if (!cartQ.length && message !== rawEmail && String(message).split('\n').filter(cutCount).length < 2) {
+        // ...and only a NEW conversation: a reply in a thread whose request Rachel already has (state.originalRequest, a held
+        // mix question / event) re-quotes Rachel's own email — Dec 3, DC's "2 hours" reply got "Order (from the email quoted
+        // below): • < • Menu Items: ..." (her "I haven't done these yet" bullets) and the mix question was asked again.
+        const ongoingQ = !!(stQ.originalRequest || stQ.pendingMenu || stQ.pendingCocktails || (stQ.eventParams && (stQ.eventParams.guests || stQ.eventParams.serving_mix)));
+        if (ongoingQ && !cartQ.length && message !== rawEmail) console.log('[email-body] quoted order NOT added — the conversation already has its request');
+        if (!ongoingQ && !cartQ.length && message !== rawEmail && String(message).split('\n').filter(cutCount).length < 2) {
           const quoted = rawEmail.replace(/\r/g, '').split('\n').map(l => l.replace(/^\s*(?:>\s?)+/, '')).filter(l => cutCount(l) && String(message).indexOf(l.trim()) < 0).map(l => l.trim()).slice(0, 60);
           if (quoted.length >= 2) {
             message = String(message).trim() + '\n\nOrder (from the email quoted below):\n' + quoted.map(l => /^[-•*·]\s/.test(l) ? l : '- ' + l).join('\n');
@@ -3953,6 +3958,13 @@ app.post('/chat', async (req, res) => {
       } else if (state.pendingMenu) {
         const pm = state.pendingMenu;
         const got = parseServingMix(message, pm.cats, false);
+        // "Equal quantities" of wine, beer AND hard seltzer = a third each: seltzer is carved out of the beer share in the builder,
+        // so beer's share is doubled here (Dec 3, DC's email, Foodie For All: "even" gave wine 50% / beer 25% / seltzer 25%).
+        if (got && got.why === 'even' && pm.cats.includes('beer') && /\b(?:hard\s+)?seltzers?\b|\bwhite\s*claw\b|\btruly\b|\bhigh\s*noon\b/i.test(pm.message)) {
+          const n = pm.cats.length + 1, mixE = {}; for (const k of pm.cats) mixE[k] = +((k === 'beer' ? 2 : 1) / n).toFixed(4);
+          console.log('[menu] even mix with hard seltzer asked for: ' + mixText(got.mix) + ' -> ' + mixText(mixE) + ' (seltzer takes half of the beer share)');
+          got.mix = mixE;
+        }
         if (got) {
           state.eventParams = Object.assign({}, state.eventParams || {}, { serving_mix: JSON.stringify(got.mix), serving_mix_text: String(message).slice(0, 500) });   // the words too: mixers named in the answer (mixers.js, Oct 7)
           state.pendingMenu = null; saveFlowState();
@@ -4053,6 +4065,8 @@ app.post('/chat', async (req, res) => {
             // DC on Claude Code: "what will your guests drink most: wine, beer or bourbon?").
             let nSpW = 0; try { const spW = require('./event-prefs.js').spiritTypesIn(own); nSpW = ((spW && spW.types) || []).length; } catch (e) {}
             const labels = cats.map(k => k === 'spirits' ? (/\bcocktails?\b/i.test(message) ? 'cocktails' : /\bmixed drinks?\b/i.test(message) ? 'mixed drinks' : nSpW >= 2 ? 'spirits' : said('spirits')) : said(k));
+            // Hard seltzer asked for rides on the beer share — the question names it (Dec 3: "white or beer?" for "White wines, beer, hard seltzer")
+            { const bi = cats.indexOf('beer'); if (bi >= 0 && /\b(?:hard\s+)?seltzers?\b/i.test(own) && !/seltzer/i.test(labels[bi])) labels[bi] = (/\bbeers?\b/i.test(own) ? labels[bi] + ' & hard seltzer' : 'hard seltzer'); }
             state.pendingMenu = { message, cats, labels }; saveFlowState();
             console.log('[menu] mixed event (' + cats.join(' + ') + ') with no serving preference — asking what they\'ll drink most');
             const ask = 'Happy to put that together! To get the mix right — what will your guests drink most: ' + labels.slice(0, -1).join(', ') + ' or ' + labels[labels.length - 1] + '? (e.g. "mostly ' + labels[0] + '", "' + labels[0] + ' and ' + labels[1] + '", or "about even")'
@@ -6176,6 +6190,12 @@ app.post('/chat', async (req, res) => {
     // Tito's and dropped the Stella silently (Oct 9, staging). classify-intent.js namesAnotherItem.
     const anotherItem = clsIntent === 'add_item' && clsRef ? require('./classify-intent.js').namesAnotherItem(message, clsRef) : '';
     if (clsIntent === 'add_item' && (isMultiItem || multiName || anotherItem)) { console.log('[add-item] multi-item/multi-name — deferring' + (anotherItem ? ' (names another item: ' + JSON.stringify(anotherItem) + ')' : '')); clsIntent = null; }
+    // A bare CATEGORY ("Add beers as well", "add some wine", "add seltzers") is not one product to look up: the model adds it
+    // (sized for the event when there is one). Dec 3, DC's email (Foodie For All, 10012): "I dont see any beers. Add beers as
+    // well" -> add-item searched "beers" (0 rows) -> "I couldn't find beers at the store" while the store has dozens.
+    if (clsIntent === 'add_item' && clsRef && /^\s*(?:(?:some|more|a\s+few|few|any|a|the|other|real|proper|regular|cold)\s+)*(?:(?:red|white|ros[eé]|sparkling|light|craft|domestic|imported)\s+)?(?:beers?|wines?|hard\s+seltzers?|seltzers?|spirits?|liquors?|booze|alcohol|drinks?|cocktails?|mixers?|lagers?|ipas?|ales?|bubbl(?:y|es))\s*(?:as\s+well|too|also)?\s*[.!?]*\s*$/i.test(clsRef)) {
+      console.log('[add-item] ref ' + JSON.stringify(clsRef) + ' is a category, not a product — deferring to the model'); clsIntent = null;
+    }
     if (clsIntent === 'add_item' && clsRef && !state.orderStep && !state.proposalStep) {
       try {
         // A name from Rachel's own recent option list is that product — never re-searched

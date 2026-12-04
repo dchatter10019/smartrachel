@@ -163,9 +163,11 @@ async function enforce(lines, { rowFor, search }) {
       const packOf = x => { const m = (String((x && x.name) || '') + ' ' + String((x && (x.sizeStr || x.size)) || '')).toLowerCase().match(/(\d+)\s*x\s*\d/); return m ? +m[1] : 1; };
       const units = qty * packOf(li);
       const isBeerPack = r => /\b\d+\s*x\s*\d+(?:\.\d+)?\s*oz\b/i.test(String(r.name || '') + ' ' + String(r.sizeStr || r.size || '')) && !DT.typeOf(r)
-        && !/\b(?:cider|cidre|sidra|seltzer|cocktail|margarita|spritz|wine)\b/i.test(String(r.name || '')) && (!(r.category || r.subCategory) || /beer|ale|lager/i.test(String(r.category || '') + ' ' + String(r.subCategory || '')));
+        && !/\b(?:cider|cidre|sidra|seltzer|cocktail|margarita|spritz|wine)\b/i.test(String(r.name || '')) && !require('./beer-styles.js').isMaltDrink(r) && (!(r.category || r.subCategory) || /beer|ale|lager/i.test(String(r.category || '') + ' ' + String(r.subCategory || '')));
       // its own "beer" search: the line's type can read as another kind ("Chimay Première RED" = red wine -> "red wine" was searched)
       let rowsB = /beer/.test(termFor(Object.assign({}, row, li)).toLowerCase()) ? rows : await search('beer').catch(() => []);
+      // a narrow similar-search (Dec 3: 4 rows for Simply Spiked) never ends the hunt — the store's own "beer" rows too
+      if ((rowsB || []).filter(r => r && isBeerPack(r)).length < 10) rowsB = (rowsB || []).concat(await search('beer').catch(() => []));
       // A STYLE line keeps its style (Nov 27 nightly, email-beer-units: "IPA" short of stock -> 4x Budweiser 12 x 12 OZ Bottles)
       const BS = require('./beer-styles.js');
       // the line's own style, else the picked beer's (a generic "Beer" line labeled "Beer" that picked an IPA for an "IPA" ask)

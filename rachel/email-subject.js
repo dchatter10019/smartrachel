@@ -5,7 +5,7 @@
 //   "Bar order for Acme Corp"     -> "Acme Corp"        (after "for")
 // Returns '' when the subject names no one (e.g. "Drinks order", "Quote request").
 const ORDER_WORDS = '(?:alcohol|drinks?|beverages?|bar|wine|liquor|beer|booze|cocktails?|party|event|holiday|office|team|menu)?\\s*(?:order|request|quote|proposal|estimate|needs|list|delivery)';
-const GENERIC = /^(?:new|menu|drinks?|beverages?|bar|alcohol|wine|liquor|beer|order|quote|proposal|request|estimate|event|party|our|my|the|a|an|urgent|updated|revised|final|re|fwd?|question|delivery|deliveries|pickup|pick-up|shipment)$/i;
+const GENERIC = /^(?:new|menu|drinks?|beverages?|bar|alcohol|wine|liquor|beer|order|quote|proposal|request|estimate|event|party|our|my|the|a|an|urgent|updated|revised|final|re|fwd?|question|delivery|deliveries|pickup|pick-up|shipment|for|of|to|please|pls|pricing|prices?|info|information|inquiry|enquiry|rfq|quotation|quotes|help|needed|asap)$/i;   // + filler (Dec 3: "Request for a Quote" billed client "Request for a")
 
 function clientFromSubject(subject) {
   // A trailing long number (a ticket / run id: "Menu Request - Liquid Labs QA 12/5 1792052356") is not the client.

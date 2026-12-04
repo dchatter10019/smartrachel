@@ -7,13 +7,19 @@
 
 const CATS = [
   { key: 'wine', label: 'Wine', header: /^[*_\s]*(?:red\s+|white\s+|sparkling\s+)?wines?\b/i },
-  { key: 'beer', label: 'Beer', header: /^[*_\s]*(?:beers?|seltzers?|hard\s+seltzers?)\b/i },
+  { key: 'beer', label: 'Beer', header: /^[*_\s]*beers?\b/i },
+  // Hard seltzer / RTDs are their own section (Dec 3, DC's email: "Hard Seltzer total: $157.25" then "Beer total: $184.74" =
+  // beer + seltzer, while the beer itself was $27.49). Same detector as the proposal PDF (generate-proposal.js RTD_RE).
+  { key: 'seltzer', label: 'Hard Seltzer', header: /^[*_\s]*(?:hard\s+)?seltzers?\b|^[*_\s]*rtds?\b/i },
   { key: 'spirits', label: 'Spirits', header: /^[*_\s]*(?:spirits|liquor)\b/i },
   { key: 'other', label: 'Mixers & extras', header: /^[*_\s]*(?:mixers?|extras|non-alcoholic|cocktail\s+ingredients|other)\b/i },
 ];
 
-function catKey(category) {
+const RTD_RE = /\b(?:hard seltzer|seltzer|white claw|high noon|truly|vizzy|simply spiked|cutwater|nutrl|sun sips|canned cocktail|ready[- ]to[- ]drink|rtd|hard lemonade|hard tea|twisted tea|mike'?s hard|smirnoff ice|surfside|beatbox)\b/;
+function catKey(category, name) {
   const c = String(category || '').toLowerCase();
+  if (/beer|seltzer|rtd|cocktail/.test(c) && RTD_RE.test(String(name || '').toLowerCase()) && !/non[- ]?alcoholic/.test(String(name || '').toLowerCase())) return 'seltzer';
+  if (/seltzer/.test(c)) return 'seltzer';
   if (/wine|champagne|sparkling|ros[eé]/.test(c)) return 'wine';
   if (/beer|seltzer|cider/.test(c)) return 'beer';
   if (/spirit|liquor|vodka|rum|gin|tequila|whisk|bourbon|scotch|mezcal|brandy|cognac|liqueur/.test(c)) return 'spirits';
@@ -29,7 +35,7 @@ function categorySubtotals(lineItems, productTotal) {
     const qty = parseFloat(p.qty) || 0;
     const line = p.line_total != null ? parseFloat(p.line_total) : qty * (parseFloat(p.price != null ? p.price : p.unit_price) || 0);
     if (!qty || !isFinite(line)) continue;
-    const k = catKey(p.category || p.cat);
+    const k = catKey(p.category || p.cat, p.name || p.label);
     sums[k] = (sums[k] || 0) + line;
   }
   const out = CATS.filter(c => sums[c.key]).map(c => ({ key: c.key, label: c.label, total: Math.round(sums[c.key] * 100) / 100 }));
@@ -39,7 +45,7 @@ function categorySubtotals(lineItems, productTotal) {
   return out;
 }
 
-const SUBTOTAL_LINE = /^[*_\s]*(?:wine|beer|spirits?|liquor|mixers?(?:\s*&\s*extras)?|extras|other)\s+(?:sub)?total\s*:.*$/i;
+const SUBTOTAL_LINE = /^[*_\s]*(?:wine|beer|(?:hard\s+)?seltzers?|spirits?|liquor|mixers?(?:\s*&\s*extras)?|extras|other)\s+(?:sub)?total\s*:.*$/i;
 const PRODUCT_TOTAL = /^[*_\s]*product\s+total\b/i;
 
 // Replace whatever subtotal lines the LLM wrote with the computed ones.

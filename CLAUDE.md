@@ -1557,6 +1557,29 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   Every address question now says so (DC: "in slack, can you add that it can also take a Aiport code + FBO"): "(street, city, state,
   and zip — or an airport code + FBO, e.g. Atlantic Aviation KTEB)", all 10 address prompts in server.js, every channel.
 
+- Dec 3 email review (DC's "Request for a Quote", Foodie For All, 192 Mercer St 10012: "White wines, beer, hard seltzer for 70
+  people", $650, delivery 12/9 2-4pm), every channel. (1) Flavoured malt drinks / RTDs the catalog files as Beer (Simply Spiked,
+  Seagram's Escapes, Cayman Jack, Mike's Hard, Smirnoff Ice, Twisted Tea, ginger / root beer...) are never beer: beer-styles.js
+  isMaltDrink -> classifyOk('beer'), the event beer slot ([buildPackage] beer slot: ... flavoured malt drink(s) left out), stock.js
+  beer swap (and its search widens to the store's "beer" rows when the similar search is thin), product_query beer asks, beer
+  alternatives. An event beer slot also drops gift sets ("Duvel Gift Pack with Glass") and takes 12+ packs when 2+ are carried.
+  A generic beer search ("beer 12 pack") with < 4 rows adds the store's beer rows in that pack size. (2) A drinks list naming the
+  wine by kind with no plain "wine" ("White wines, beer, hard seltzer") leaves the other kinds out (wine-coverage.js noWineTypesIn;
+  "only white wine" now leaves red out too). (3) A delivery window ("Delivery Time: 2-4pm") is not the event length (serving-mix.js
+  durationIn), so the length is asked with the mix question; the question names hard seltzer ("white or beer & hard seltzer?") and
+  "even" with seltzer = a third each (beer share doubled, [menu] even mix with hard seltzer). (4) The quoted-order append ("Order
+  (from the email quoted below)") only on a NEW email conversation ([email-body] quoted order NOT added). (5) instructions.js: a
+  bare link line, "Menu Items:", "Client Budget:" (qualifier / items word around a field label) are not tasks. (6) add-item never
+  takes a bare category ("Add beers as well" -> [add-item] ... is a category — deferring to the model; was "I couldn't find beers");
+  searchWithFallbacks retries a plural category word singular. (7) "Switch the bud light 6 pack to something else": alternatives
+  stay alternatives (not the in-basket reprice product_query) when the customer wants the line replaced or the product has no
+  varietal; the exact basket line wins in [swap-to-alternatives]; "the bud light 6 pack" is not an order quantity (qty-order.js).
+  (8) Subjects: "Request for a Quote" is no client (email-subject.js filler words). (9) LOW WINE TIER is re-read from the final
+  lines (shopping-agent lowWineTier; it named a wine the upgrade pass had replaced). (10) Hard seltzer gets its own subtotal
+  (package-subtotals.js; "Beer total" held the seltzer). (11) feedback.js unhappy: "not following instructions", "those are not
+  beers", "asked for X but you...". The Dom Pérignon -> Rosé Luminous swap in DC's "Alcohol request" thread was right (10010
+  carries only that Dom). Scenario 220, qa/unit/email-quote-dec3.test.js.
+
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days
   so PDFs sent before Oct 15 still open (ask DC first; nginx).

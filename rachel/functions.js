@@ -454,7 +454,8 @@ async function buildPackage(iv) {
     if (slotType==="white") return nameHasAny(name,WHITE_KW)&&!nameHasAny(name,SPARK_KW)&&!nameHasAny(name,NON_WINE)&&!nameHasAny(name,ALL_SPIRIT_WORDS);
     if (slotType==="sparkling") return nameHasAny(name,SPARK_KW)&&!nameHasAny(name,NON_WINE)&&!nameHasAny(name,ALL_SPIRIT_WORDS);
     // A beer slot is alcoholic beer: Beck's Non Alcoholic came back for "Beck's" (Oct 7, Oktoberfest event).
-    if (slotType==="beer") return !nameHasAny(name,ALL_SPIRIT_WORDS.concat(RED_KW).concat(WHITE_KW).concat(SPARK_KW))&&!require('./drink-type.js').isNA(p);
+    // ...and never a flavoured malt drink / RTD the catalog files under Beer (Dec 3: Simply Spiked, Seagram's Escapes; beer-styles.js).
+    if (slotType==="beer") return !nameHasAny(name,ALL_SPIRIT_WORDS.concat(RED_KW).concat(WHITE_KW).concat(SPARK_KW))&&!require('./drink-type.js').isNA(p)&&!require('./beer-styles.js').isMaltDrink(p);
     if (slotType==="seltzer") return name.indexOf("seltzer")>=0||name.indexOf("claw")>=0||name.indexOf("truly")>=0||name.indexOf("high noon")>=0;
     if (slotType==="nabeer") return name.indexOf("non alcoholic")>=0||name.indexOf("non-alcoholic")>=0||name.indexOf("0.0")>=0||name.indexOf("athletic")>=0||name.indexOf("na beer")>=0;
     if (SPIRIT_KW[slotType]) {
@@ -2180,6 +2181,16 @@ async function buildPackage(iv) {
       if (pl.slot==="beer") {
         var noCider=(resAll[pIdx]||[]).filter(function(p){return !CIDER_RE.test(p.name||'');});
         if (noCider.length && noCider.length<(resAll[pIdx]||[]).length) { console.log('[buildPackage] beer slot: '+((resAll[pIdx]||[]).length-noCider.length)+' cider(s) left out — beer was asked for'); resAll[pIdx]=noCider; }
+        var BSk=require('./beer-styles.js'), malt=(resAll[pIdx]||[]).filter(function(p){return BSk.isMaltDrink(p);});
+        if (malt.length && malt.length<(resAll[pIdx]||[]).length) { console.log('[buildPackage] beer slot: '+malt.length+' flavoured malt drink(s) left out — not beer: '+malt.slice(0,4).map(function(p){return p.name;}).join(' | ')); resAll[pIdx]=(resAll[pIdx]||[]).filter(function(p){return malt.indexOf(p)<0;}); }
+        // An event's beer is the store's 12 / 18 / 24 / 30-packs: never a gift set ("Duvel ... Gift Pack with Glass"), and a 4-pack
+        // of Belgian ale only when no 12+ pack is carried (Dec 3 staging, Foodie For All: Chimay Première 4-pack $38.49, then the
+        // budget fit went to the Duvel gift pack, 9 of them for 70 guests).
+        var gift=(resAll[pIdx]||[]).filter(function(p){return /\bgift\b|\bwith (?:a )?glass(?:es)?\b|\bsampler\b/i.test(p.name||'');});
+        if (gift.length && gift.length<(resAll[pIdx]||[]).length) { console.log('[buildPackage] beer slot: '+gift.length+' gift set(s) left out: '+gift.slice(0,3).map(function(p){return p.name;}).join(' | ')); resAll[pIdx]=(resAll[pIdx]||[]).filter(function(p){return gift.indexOf(p)<0;}); }
+        if (totalDrinks>0) { var packN=function(p){ var m=(String(p.name||'')+' '+String(p.sizeStr||p.size||'')).match(/(\d+)\s*x\s*\d/i); return m?+m[1]:1; };
+          var big=(resAll[pIdx]||[]).filter(function(p){return packN(p)>=12;});
+          if (big.length>=2 && big.length<(resAll[pIdx]||[]).length) { console.log('[buildPackage] beer slot: event beer from 12+ packs — '+((resAll[pIdx]||[]).length-big.length)+' smaller pack(s) / single(s) left out'); resAll[pIdx]=big; } }
       }
       if (minBottleMl>0 && (pl.cat==="wine"||pl.cat==="spirits") && pl.slot!=="mixer" && !pl.miCampo) {
         var bigEnough=(resAll[pIdx]||[]).filter(function(p){ var ml=bottleMlOf(p.name)||bottleMlOf(p.sizeStr); return !ml || ml>=minBottleMl-10; });

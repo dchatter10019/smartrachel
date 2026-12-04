@@ -97,9 +97,14 @@ function unaddressed(instrs, reply, before, after) {
   // used, not a task (Nov 9, DC: "I haven't done this one yet: • Headcount: 15 people" under the package).
   // Contact fields too ("*Delivery Contact:* Stephani Alvarez", "*Phone:* 929-278-4626" — Nov 13, DC's email), and a
   // per-bottle price, which is applied in code (bottle-price.js: "Average price of $15").
-  const FIELD = /^\s*(?:[-•*]\s*)?(?:head ?count|guests?|guest count|number of (?:guests|people)|people|attendees|budget|duration|length|event (?:date|time|length)|date|delivery (?:time|date|address|window|contact)|address|time|location|venue|occasion|event type|client|company|(?:on-?site |delivery )?contact|phone(?: number)?|cell|mobile|tel|e-?mail|name|po(?: number)?|window|requests?|special requests?|notes?|menu|drinks?|beverages?|theme|style|preferences?|crowd|demographics?|comments?|details)\s*:/i;
+  // A qualifier before the label ("Client Budget:", "Event Budget:") and an item-list word after it ("Menu Items:", "Drink
+  // Selection:") keep it a field (Dec 3, DC's email: "• Menu Items: White wines, beer, hard seltzer for 70 people" and
+  // "• Client Budget: $650" listed as "I haven't done these yet" under a question about the event length).
+  const FIELD = /^\s*(?:[-•*]\s*)?(?:(?:client|customer|event|total|our|estimated|approx(?:imate)?|max(?:imum)?|overall)\s+)?(?:head ?count|guests?|guest count|number of (?:guests|people)|people|attendees|budget|duration|length|event (?:date|time|length)|date|delivery (?:time|date|address|window|contact)|address|time|location|venue|occasion|event type|client|company|(?:on-?site |delivery )?contact|phone(?: number)?|cell|mobile|tel|e-?mail|name|po(?: number)?|window|requests?|special requests?|notes?|menu|drinks?|beverages?|theme|style|preferences?|crowd|demographics?|comments?|details)(?:\s+(?:items?|selections?|list|requests?|choices?|options?))?\s*:/i;
   return instrs.filter(instr => {
     if (APPROVAL.test(String(instr))) return false;
+    // A bare link line (Gmail turns a typed address into "<https://www.google.com/maps/search/...>") is not a task (Dec 3)
+    if (/^\s*(?:[-•*]\s*)?<?\s*https?:\/\/\S+\s*>?\s*$/i.test(String(instr)) || /^\s*[<>]\s*$/.test(String(instr))) return false;
     // Order intent alone ("want to order", "I'd like to place the order") — the reply's order offer answers it (Nov 30).
     if (/^\s*(?:i\s+|we\s+)?(?:want|would like|'?d like|need|like|wanna|ready)\s+to\s+(?:order|buy|purchase|place\s+(?:the|an|this|my)?\s*order)(?:\s+(?:this|these|it|them|now|please))*\s*[.!]*\s*$/i.test(String(instr))) return false;
     // Slack sends "&" as "&amp;" ("Event Date &amp; Time: 12/9, 4:00 PM" was a task, Nov 25); "Date & Time" is a date field

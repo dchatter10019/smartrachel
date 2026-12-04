@@ -102,7 +102,10 @@ function cocktailsUnnamed(text) {
 // duration). Nov 9 (DC, Claude Code): the serving-mix question went out, then a second turn asked "How long is the event?" —
 // now both are asked in one message, and an answer that carries both ("about even, 2 hours") is used as both.
 const DURATION_RE = /\b\d+(?:\.\d+)?\s*(?:-|to)?\s*(?:\d+(?:\.\d+)?\s*)?(?:hours?|hrs?|hr)\b|\b(?:an?|one|two|three|four|five|six|seven|eight|half)[\s-]+(?:an?\s+)?(?:hours?|hrs?|day)\b|\ball[- ](?:day|night|evening)\b|\b\d{1,2}(?::\d\d)?\s*(?:am|pm)?\s*(?:-|to|until|till|–)\s*\d{1,2}(?::\d\d)?\s*(?:am|pm)\b|\bdrinks?\s+(?:per|a|each)\s+(?:person|head|guest)/i;
-function durationIn(text) { const m = String(text || '').match(DURATION_RE); return m ? m[0] : ''; }
+// A DELIVERY window is not the event's length ("*Delivery Time:* 2-4pm" — Dec 3, DC's email: the mix question skipped
+// "how long is the event?", the build had no hours and the model asked it in a second email).
+const DELIVERY_RANGE = /\bdeliver(?:y|ed|ing|ies)?\b(?:(?!event|party|reception|dinner|lunch|gathering|celebration|[,;.]\s)[^\n]){0,40}?\d{1,2}(?::\d\d)?\s*(?:am|pm)?\s*(?:-|to|until|till|–)\s*\d{1,2}(?::\d\d)?\s*(?:am|pm)\b/gi;
+function durationIn(text) { const m = String(text || '').replace(DELIVERY_RANGE, ' ').match(DURATION_RE); return m ? m[0] : ''; }
 
 // A request whose drinks are already COUNTED ("2 btls of Woodford", "Sancerre 5 btls", "Stella 1 case", "Athletic 12pack",
 // "3 x Tito's") is a list to price, not an event to size: never "what will your guests drink most?" (Nov 11, DC on

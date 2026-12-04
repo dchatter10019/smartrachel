@@ -13,7 +13,12 @@ function statedQuantity(msg) {
   const s = String(msg || '');
   if (EVENT_RE.test(s)) return null;
   const m = s.match(QTY_RE);
-  return m ? { qty: Number(m[1]), text: m[0] } : null;
+  if (!m) return null;
+  // "the bud light 6 pack" / "a 12 pack" is a PACK SIZE, not an amount to buy: a bare "N pack" right after a word that is not
+  // itself a count (Dec 3, DC's email: "Switch the bud light 6 pack to something else" -> "stated quantity 6").
+  if (/^\d{1,2}\s*-?\s*packs?\b/i.test(m[0]) && /[a-z]\s*$/i.test(s.slice(0, m.index)) && !/\b(?:\d+|a|an|one|two|three|four|five|six|several|some|few)\s*$/i.test(s.slice(0, m.index))) return null;
+  if (/^\d{1,2}\s*-?\s*packs?\b/i.test(m[0]) && /\b(?:a|an|one)\s*$/i.test(s.slice(0, m.index))) return { qty: 1, text: m[0] };   // "a 12 pack" = one pack
+  return { qty: Number(m[1]), text: m[0] };
 }
 
 module.exports = { statedQuantity };

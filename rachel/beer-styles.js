@@ -31,9 +31,14 @@ function stylesIn(text) {
 
 const NOT_BEER = /\b(vodka|gin|rum|tequila|whiske?y|bourbon|scotch|mead|wine|martini|margarita|spritz|seltzer|cocktail|liqueur|cider|cidre|sake|soju|kombucha)\b/;
 const FLAVOR = /\b(lime|lemon|limon|mango|grapefruit|pineapple|peach|berry|cherry|raspberry|strawberry|orange|chelada|chili|chile|clamato|tropical|vanilla|chocolate|coffee|pumpkin|watermelon|guava|passion ?fruit|cola|maple|honey)\b/;
+// Flavoured malt beverages / RTDs and soft "beers" the catalog files under Beer: never a beer pick (Dec 3, DC's email,
+// 10012: the event's beer was Simply Spiked Bold Variety, then the budget fit went to Seagram's Escapes Calypso Colada;
+// "a different type of beer" offered Cayman Jack margaritas; Gosling's Stormy Ginger Beer is a soft-drink mixer).
+const MALT_DRINK = /\b(spiked|hard lemonade|hard tea|hard iced tea|hard soda|hard punch|twisted tea|mike'?s hard|smirnoff ice|seagram'?s escapes|seagrams escapes|cayman jack|four loko|loko|lime-?a-?rita|straw-?ber-?rita|ritas?|colada|daiquiri|mojito|white claw|truly|high noon|nutrl|sun cruiser|beatbox|surfside|cutwater|ginger beer|root beer|birch beer|topo chico)\b/;
+const isMaltDrink = p => MALT_DRINK.test(fold(typeof p === 'string' ? p : (p && p.name)));
 const isBeerRow = p => {
   const n = fold(p && p.name), c = fold((p && (p.category || '')) + ' ' + (p && (p.subCategory || p.subcategory || '')));
-  if (NOT_BEER.test(n)) return false;
+  if (NOT_BEER.test(n) || MALT_DRINK.test(n)) return false;
   return !c.trim() || /beer|ale|lager|stout|malt/.test(c) || /\d+\s*x\s*\d+(?:\.\d+)?\s*oz|\boz (?:can|bottle)/.test(n);
 };
 
@@ -50,4 +55,4 @@ function rowsFor(style, rows, requestText) {
   return hit.filter(p => !flav(p)).concat(hit.filter(flav));
 }
 
-module.exports = { STYLES, stylesIn, rowsFor, isBeerRow, FLAVOR };
+module.exports = { STYLES, stylesIn, rowsFor, isBeerRow, isMaltDrink, MALT_DRINK, FLAVOR };

@@ -59,7 +59,20 @@ function noWineTypesIn(text) {
     if (new RegExp("\\b(?:no|skip(?: the)?|without(?: the)?|(?:do ?n[o']?t|dont|don't) (?:need|want)(?: (?:the|any))?|leave out(?: the)?|(?:took|take|taken|taking) out(?: the)?|remove(?:d)?(?: the)?|nix(?: the)?)\\s+(?:any\\s+)?" + src + "\\b").test(t)) out.add(k);
   }
   const only = t.match(/\bonly\s+((?:red|white|ros[eé]|sparkling)(?:\s*(?:,|and|&|\+|or)\s*(?:red|white|ros[eé]|sparkling))*)\s+wines?\b/);
-  if (only) { const keep = new Set((only[1].match(/red|white|ros[eé]|sparkling/g) || []).map(w => /^ros/.test(w) ? 'rose' : w)); for (const k of ['sparkling', 'rose']) if (!keep.has(k)) out.add(k); }
+  // "only white wine" leaves out red too (it left out only sparkling + rosé)
+  if (only) { const keep = new Set((only[1].match(/red|white|ros[eé]|sparkling/g) || []).map(w => /^ros/.test(w) ? 'rose' : w)); for (const k of ['red', 'white', 'sparkling', 'rose']) if (!keep.has(k)) out.add(k); }
+  // A drinks list that names the wine by its KIND, with no plain "wine" anywhere: "White wines, beer, hard seltzer for 70
+  // people" = white wine only (Dec 3, DC's email, Foodie For All: the package had 12 red + 8 white; "also asked for only
+  // white wines, but you gave red as well. Please follow instructions"). Every kind named anywhere is kept.
+  const KQ = /\b(?:(?:red|white|ros[eé]|sparkling)(?:\s*(?:,|and|&|\+|or|\/)\s*)?)+\s*wines?\b/g;
+  if (KQ.test(t) && !/\bwines?\b/.test(t.replace(KQ, ' '))) {
+    const keep = new Set();
+    if (/\bred\b/.test(t)) keep.add('red');
+    if (/\bwhite\b(?!\s+claw)/.test(t)) keep.add('white');
+    if (/\bros[eé]\b/.test(t)) keep.add('rose');
+    if (/\b(?:sparkling|champagne|prosecco|bubbly|bubbles|cava)\b/.test(t)) keep.add('sparkling');
+    if (keep.size) for (const k of ['red', 'white', 'sparkling', 'rose']) if (!keep.has(k)) out.add(k);
+  }
   return [...out];
 }
 

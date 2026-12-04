@@ -295,7 +295,14 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
               console.log('[cheaper] "' + String(customerMessage).slice(0, 60) + '" -> ' + tC + ' under the basket\'s ' + ref.name + ' ($' + Number(ref.price).toFixed(2) + ') — product_query, max $' + saInput.max_price);
             } else if (tC) console.log('[cheaper] no basket line of type ' + tC + ' — the model\'s search kept');
           }
-          if (saInput.intent === 'alternatives' && Array.isArray(saInput.originals) && saInput.originals.length && basketNow.length && saInput.originals.every(inBasket) && !(fresh && saInput.originals.some(o => nf.items.some(x => x.name === o.name)))) {
+          // ...but never when the customer wants the line REPLACED by something else, nor for a product with no varietal to search
+          // (Dec 3, DC's email: "Switch the bud light 6 pack to something else" -> product_query "Bud Light 6 x 12 OZ Bottles" ->
+          // only Bud Light Lime offered, "the closest available alternative at this store").
+          const wantsOther = /\b(?:something|anything)\s+else\b|\b(?:an)?other\s+(?:one|brand|beer|wine|option|type|kind|style)\b|\bdifferent\b|\b(?:switch|swap|replace|change)\b[^.?!\n]{0,60}\b(?:to|for|with)\b/i.test(String(customerMessage || ''));
+          const noVarietal = Array.isArray(saInput.originals) && saInput.originals.some(o => { try { return !require('/home/ubuntu/store-agent/alternatives.js').varietalOf(o.name); } catch (e) { return false; } });
+          if (saInput.intent === 'alternatives' && Array.isArray(saInput.originals) && saInput.originals.length && (wantsOther || noVarietal)) console.log('[ShoppingAgent] alternatives kept (not a reprice): ' + (wantsOther ? 'the customer wants the line replaced' : 'no varietal to search') + ' — ' + saInput.originals.map(o => o.name).join(', ')),
+            saInput.originals = saInput.originals.map(o => { const li = inBasket(o); return li ? Object.assign({}, o, { basket_price: parseFloat(li.price) || 0, exclude: [].concat(o.exclude || [], [li.name]) }) : o; });
+          else if (saInput.intent === 'alternatives' && Array.isArray(saInput.originals) && saInput.originals.length && basketNow.length && saInput.originals.every(inBasket) && !(fresh && saInput.originals.some(o => nf.items.some(x => x.name === o.name)))) {
             const { varietalOf } = (() => { try { return require('/home/ubuntu/store-agent/alternatives.js'); } catch (e) { return { varietalOf: () => '' }; } })();
             const m = String(customerMessage || '').match(/\$\s*(\d+(?:\.\d+)?)/);
             const target = m ? parseFloat(m[1]) : 0;
@@ -709,7 +716,9 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
             && !/\b(add|more|extra)\b/i.test(customerMessage || '')) {
           let bkS = []; try { bkS = JSON.parse(currentLineItems || '[]') || []; } catch (e) {}
           const q = saInput.queries[0] || {};
-          const hits = bkS.filter(it => require('./basket-line.js')([it], q.name) === 0);
+          let hits = bkS.filter(it => require('./basket-line.js')([it], q.name) === 0);
+          // the exact line named wins over its brand's other packs ("Bud Light 6 x 12 OZ Bottles" vs the 36-pack, Dec 3)
+          { const nzH = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); const ex = hits.filter(it => nzH(it.name) === nzH(q.name)); if (hits.length > 1 && ex.length === 1) hits = ex; }
           if (hits.length === 1) {
             console.log('[swap-to-alternatives] "' + q.name + '" for "' + String(customerMessage).slice(0, 80) + '" -> alternatives to basket line "' + hits[0].name + '"');
             const qMl = (() => { const m = String(q.name || '').match(/(\d+(?:\.\d+)?)\s*(ml|l|lt|liters?|litres?)\b/i); return m ? (/^m/i.test(m[2]) ? +m[1] : +m[1] * 1000) : 0; })();

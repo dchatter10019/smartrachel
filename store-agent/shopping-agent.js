@@ -29,6 +29,18 @@ const { guardAsync: guardCatalog } = require('./catalog-guard.js');
 // Rachel's modules from THIS tree's rachel/ (production: /home/ubuntu/rachel) — a staging shopping-agent run from a
 // worktree must load the worktree's code, not production's.
 const RACHEL_DIR = require('path').join(__dirname, '..', 'rachel');
+// The builder's LOW WINE TIER note, re-read from the FINAL lines: the budget-upgrade passes run after it, so it could name a wine
+// that was already upgraded away (Dec 3, DC's email: "Dark Horse Sauvignon Blanc at ~$10.66 is below the floor" under a package
+// whose white was Prophecy $14.29). Same rule as functions.js tier_warning ($12 floor, never a wine the customer named/counted).
+function lowWineTier(items) {
+  const FLOOR = 12;
+  const named = li => { if (li.customer_qty) return true; try { return !!(li.label && li.match && require(RACHEL_DIR + '/search-match.js').keyOf(String(li.label)).length); } catch (e) { return false; } };
+  const low = (items || []).filter(li => li.category === 'wine' && (parseFloat(li.price) || 0) > 0 && parseFloat(li.price) < FLOOR && !named(li));
+  if (!low.length) return '';
+  const desc = low.map(li => li.qty + 'x ' + li.name + ' at $' + parseFloat(li.price).toFixed(2)).join('; ');
+  const shortfall = low.reduce((t, li) => t + li.qty * (FLOOR - parseFloat(li.price)), 0);
+  return 'LOW WINE TIER: ' + desc + ' is below the $' + FLOOR + '/bottle floor. Bringing these to $' + FLOOR + '/bottle at the same quantities needs about $' + Math.ceil(shortfall * 1.25) + ' more total budget (incl. fees).';
+}
 // A line the customer named by brand ("Josh Cabernet", "Kim Crawford Sauvignon Blanc") is never upgraded to another bottle
 // for the budget (DC, Nov 19: "always the exact name take the preference" — Compass Group's Josh Cabernet became Josh Cellars
 // Reserve Paso Robles $20.39). Generic lines ("Pinot Noir", "Red Wine", event slots) are Rachel's picks and still upgrade.
@@ -434,6 +446,13 @@ async function searchWithFallbacksRaw(location, client, name, limit, minPrice, m
     products = await searchProducts(location, client, alt, limit || 10, minPrice, maxPrice);
     if (products.length) { console.log('[searchWithFallbacks] apostrophe retry succeeded:', JSON.stringify(name), '->', JSON.stringify(alt)); return products; }
   }
+  // A plural CATEGORY word finds nothing ("beers" -> 0 rows at 10012, "beer" -> 60): the singular, once (Dec 3, DC's email).
+  const CAT_PL = /\b(beers|wines|seltzers|lagers|ipas|ales|stouts|pilsners|ciders|spirits|liquors|tequilas|vodkas|whiskeys|whiskies|bourbons|rums|gins|proseccos|champagnes|chardonnays|cabernets|merlots|rosés|roses)\b/i;
+  if (CAT_PL.test(String(name))) {
+    const alt = String(name).replace(CAT_PL, w => /whiskies$/i.test(w) ? w.slice(0, -3) + 'y' : w.slice(0, -1));
+    products = await searchProducts(location, client, alt, limit || 10, minPrice, maxPrice);
+    if (products.length) { console.log('[searchWithFallbacks] singular retry succeeded:', JSON.stringify(name), '->', JSON.stringify(alt)); return products; }
+  }
   // Try stripping size/pack wording BEFORE the more aggressive word-count fallbacks
   // below, since it preserves maximum specificity (e.g. keeps "Summer Ale", only
   // drops "6 pack") rather than discarding whole words that might matter for
@@ -637,6 +656,27 @@ async function executeTool(name, input) {
       if (/\b(beers?|lagers?|ipas?|ales?|pilsners?|stouts?)\b/i.test(searchName) && !/\b(ciders?|cidres?|sidras?)\b/i.test(searchName)) {
         const ci = rm.products.filter(p => /\b(ciders?|cidres?|cidras?|sidras?|sidres?)\b/i.test(p.name || ''));
         if (ci.length && ci.length < rm.products.length) { console.log('[product_query] ' + JSON.stringify(searchName) + ' is a beer ask — dropped cider(s): ' + ci.map(p => p.name).join(' | ')); rm.products = rm.products.filter(p => ci.indexOf(p) < 0); }
+        // ...nor a flavoured malt drink / RTD the catalog files under Beer, unless the ask names one (Dec 3, DC's email: "a
+        // different type of beer ... 12 pack" offered Simply Spiked + Cayman Jack margaritas, "Those are not Beers").
+        const BSq = require(RACHEL_DIR + '/beer-styles.js');
+        if (!BSq.isMaltDrink(searchName)) {
+          const md = rm.products.filter(p => BSq.isMaltDrink(p));
+          if (md.length) { console.log('[product_query] ' + JSON.stringify(searchName) + ' is a beer ask — dropped flavoured malt drink(s): ' + md.map(p => p.name).join(' | ')); rm.products = rm.products.filter(p => md.indexOf(p) < 0); }
+        }
+        // A GENERIC beer ask ("beer 12 pack", "a different type of beer") that leaves few rows: the store's own "beer" rows, real
+        // beers only, in the pack size asked (Dec 3 staging: "beer 12 pack" left one Samuel Adams 24-pack while Heineken, Corona,
+        // Modelo, Peroni 12-packs are carried).
+        const genericBeer = /^\s*(?:(?:a|an|any|some|other|another|different|new|cold|good|nice|popular|type|kind|style|of)\s+)*beers?\b(?:\s+(?:\d{1,2}\s*-?\s*(?:packs?|pk)|packs?|cans?|bottles?|options?))*\s*$/i.test(String(searchName || ''));
+        if (genericBeer && rm.products.length < 4) {
+          const packAsk = +((String(searchName).match(/\b(\d{1,2})\s*-?\s*(?:packs?|pk)\b/i) || [])[1] || 0);
+          const packOfP = p => { const m = (String(p.name || '') + ' ' + String(p.sizeStr || p.size || '')).match(/(\d+)\s*x\s*\d/i); return m ? +m[1] : 1; };
+          let more = []; try { more = await searchWithFallbacks(loc.kitchen, loc.client, 'beer', 60) || []; } catch (e) {}
+          const have = new Set(rm.products.map(p => p.name));
+          more = more.filter(p => !have.has(p.name) && BSq.isBeerRow(p) && !/\b(?:ciders?|cidres?|gift|sampler)\b/i.test(p.name || '') && !require(RACHEL_DIR + '/drink-type.js').isNA(p));
+          const atPack = packAsk ? more.filter(p => packOfP(p) >= packAsk) : more;
+          rm.products = rm.products.concat(atPack.length ? atPack : more);
+          console.log('[product_query] ' + JSON.stringify(searchName) + ' is a generic beer ask with few rows — added ' + (atPack.length ? atPack : more).length + ' beer(s) from the store\'s "beer" rows' + (packAsk ? ' (' + packAsk + '+ packs)' : ''));
+        }
       }
       // 750 mL is the DEFAULT for wine and spirits when the ask names no size (DC, Dec 1): a product's 750 mL comes before its
       // other sizes (Tito's 750 before Tito's 1.75 L); different products keep their relevance order.
@@ -1002,7 +1042,7 @@ async function executeTool(name, input) {
       stock_note: result.stock_note || '',   // stock.js: a named product the store has too few of + similar ones (appended in code on /chat)
       stock_short: result.stock_short || '',
       supply_check: supply.text,
-      tier_warning: result.tier_warning || '',
+      tier_warning: result.tier_warning ? lowWineTier(result.line_items) : '',
       ...eventFacts(result.line_items, input, result.total_drinks)
     };
   }
@@ -1164,7 +1204,7 @@ async function executeTool(name, input) {
       beer_note: result.beer_note ? result.beer_note + ' Say this in one plain line — no question.' : '',
       stock_note: result.stock_note || '',
       stock_short: result.stock_short || '',
-      tier_warning: result.tier_warning || '',
+      tier_warning: result.tier_warning ? lowWineTier(finalItems2) : '',
       ...(input.guests ? eventFacts(finalItems2, input, result.total_drinks) : {})
     };
   }
@@ -1210,6 +1250,17 @@ async function executeTool(name, input) {
       const excl = new Set([o.name].concat(Array.isArray(o.exclude) ? o.exclude : []).map(nmX));
       const nC = cands.length; cands = cands.filter(p => !excl.has(nmX(formatProduct(p).name)) && !excl.has(nmX(p.name)));
       if (cands.length < nC) console.log('[alternatives] left out ' + (nC - cands.length) + ' candidate(s) = the product being replaced: ' + JSON.stringify([...excl]));
+      // A BEER's alternatives are beers: no flavoured malt drink / RTD / cider / NA, and another brand before the same brand's
+      // variants (Dec 3, DC's email: "Switch the bud light 6 pack to something else" -> only Bud Light Lime; "a different type
+      // of beer" -> Simply Spiked + Cayman Jack margaritas — "Those are not Beers").
+      if (/beer/i.test(String(o.category || '')) || /beer/i.test(String(DT.searchTerm(oType) || ''))) {
+        const BSa = require(RACHEL_DIR + '/beer-styles.js');
+        const nB = cands.length;
+        cands = cands.filter(p => !BSa.isMaltDrink(p) && !/\b(?:ciders?|cidres?|sidras?)\b/i.test(p.name || '') && !DT.isNA(p));
+        if (cands.length < nB) console.log('[alternatives] beer: left out ' + (nB - cands.length) + ' malt drink / cider / NA candidate(s)');
+        const brand = String(o.name || '').toLowerCase().split(/\s+/).slice(0, 2).join(' ');
+        if (brand.length > 3) { const other = cands.filter(p => !String(p.name || '').toLowerCase().startsWith(brand)); if (other.length) cands = other.concat(cands.filter(p => other.indexOf(p) < 0)); }
+      }
       // The bottle size the customer asked for (o.size_ml: "Gin 750 mL", or the session's "only 750 ml bottles") — Nov 18,
       // DC on Slack: after "use only 750 ml bottles", "find a different gin" listed only 1 L gins (the size of the Monkey 47
       // line) and said "there's no 750 mL gin available here" with Hendrick's 750 on the shelf.
