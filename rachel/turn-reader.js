@@ -1,0 +1,250 @@
+// TURN READER — step 1 of "the model reads every message, the code acts" (DC, Dec 4: "why can't we rely on the model for
+// interpretation of all conversations? We run into these issues constantly using regex" -> "yes" to the plan: one reader per
+// message, shadow first, then hand over path by path and delete the regex readers it replaces).
+//
+// SHADOW ONLY: nothing here changes a reply. server.js starts read() when the event wrapper is installed (every /chat channel:
+// Slack, WhatsApp, email, rachel_chat) with the state the turn starts in, and after the reply is sent compares the reading
+// with what the code actually did (compare(): basket before/after, checkout step, action). One row per read turn ->
+// RACHEL_DATA_DIR/turn-reader-shadow.jsonl ({agree, disagreements[]}); ops/turn-reader-report.py summarizes them.
+//
+// ONE forced-tool call (RACHEL_TURN_MODEL, Sonnet 4.6; 12s; memoized; ai-spend kind turn-reader). The model sees the step the
+// conversation is at, Rachel's last reply, the basket as L1.., the products just shown / offered as P1.., and returns a FORM
+// that points at those numbers — never a product name it made up. The code checks it (check(): numbers exist, counts in
+// range, the quote is in the message) before comparing; a reading that fails the check is recorded as such.
+//
+// TURN_READER_SHADOW = customers (default: real customers only — QA turns are skipped, cost) | all | off.
+
+const MODEL = process.env.RACHEL_TURN_MODEL || 'claude-sonnet-4-6';
+const INTENTS = ['answer', 'confirm_yes', 'confirm_no', 'place_order', 'edit_basket', 'pick_option', 'product_list', 'event_request',
+  'search', 'question', 'proposal', 'order_details', 'fees', 'address', 'saved_basket', 'new_order', 'cancel', 'complaint', 'chit_chat', 'other'];
+
+const SYSTEM = `You read ONE message a customer sent to Rachel, a beverage-ordering assistant (wine, beer, spirits; delivery orders and PDF proposals), and report what it means IN THIS CONVERSATION. You never reply to the customer.
+You get: the step the conversation is at, Rachel's last message (read it — most short messages answer it), the basket as numbered lines (L1, L2, ...) and the products Rachel just showed or offered (P1, P2, ...).
+
+intents = every thing the message does, main one first, from:
+- answer: answers the question Rachel just asked (a count, a name, a date/time, "none", "same", an email...). Put the answer in answer.
+- confirm_yes / confirm_no: yes / no to Rachel's yes-no question or offer ("sounds good", "do that", "not yet").
+- place_order: wants to check out / place the order now. At the order summary ("Shall I place this order?") "place the order", "go ahead", "submit it" = place_order AND confirm_yes.
+- edit_basket: changes lines already in the basket (remove, change a count, swap one for another product). Report them in ops.
+- pick_option: chooses one of the products Rachel listed (by number, by name, by pasting the line). Report it in ops (add or replace).
+- product_list: sends a list of products to order / build (2+ items).
+- event_request: describes an event to build drinks for (guests, hours, budget, drink types).
+- search: wants to see products / alternatives / something cheaper / whether something is carried.
+- question: asks something (prices, totals, "is this enough?", how delivery works...) without asking for a change.
+- proposal: asks for a proposal / quote / PDF (new or regenerated).
+- order_details: gives or changes contact name / email / phone, delivery date / time, driver instructions.
+- fees: tax, tip, service charge, delivery fee.
+- address: gives or changes the delivery address (a street, or an airport code + FBO).
+- saved_basket: save / list / load / delete a saved basket.
+- new_order: wants to start a new / separate order or start over.
+- cancel: cancel an order or stop.
+- complaint: unhappy with something Rachel did ("that's wrong", "I asked for X", "you forgot").
+- chit_chat: thanks, greetings, nothing to do.
+- other: anything else.
+
+ops = the basket changes the message asks for or agrees to, pointing at the numbers:
+- remove {line}
+- set_qty {line, qty}: also a line listed under "remove" WITH a new count ("remove the following: - Whitehaven (I only need 2 bottles)" = set_qty 2, not remove). The line's new TOTAL in its own units (packs for a pack line, bottles otherwise). An answer to "How many X would you like?" is the total even when worded "add 3".
+- units {line, qty}: single bottles / cans counted on a PACK line ("24 bottles not 4 cases") — copy their count, never convert.
+- replace {line, product, qty?}: swap a basket line for a shown product. A pick Rachel offered "for the X replacement" / "in place of X" replaces X's line. qty only if the customer states one.
+- add {product, qty}: a shown product as a NEW line (qty = the count stated, 0 if none).
+- add_new {name, qty}: a product the customer names that is NOT in the P list (name = their words, qty 0 if none).
+Never invent a line or product number. A "yes" to a change Rachel offered = that change.
+The P list is in the order Rachel's last message shows the products: a bare number ("3") picks Rachel's numbered option 3 — use the P product with that name, size and price.
+A change to the event (guests, hours, budget, drink mix, which cocktails) = event_request, never order_details.
+answer = the value answering Rachel's question, copied as written ('' if none).
+quote = the few words of the customer's message that carry the main intent, copied exactly.
+Facts (only what the message states): count, guests, hours, budget, date, time, zone, client, address.
+Answer by calling the read tool once.`;
+
+const TOOL = { name: 'read', description: 'What the customer message means in this conversation.', input_schema: { type: 'object', properties: {
+  intents: { type: 'array', items: { type: 'string', enum: INTENTS } },
+  ops: { type: 'array', items: { type: 'object', properties: {
+    op: { type: 'string', enum: ['remove', 'set_qty', 'units', 'replace', 'add', 'add_new'] },
+    line: { type: 'integer' }, product: { type: 'integer' }, name: { type: 'string' }, qty: { type: 'integer' } }, required: ['op'] } },
+  answer: { type: 'string' },
+  quote: { type: 'string' },
+  facts: { type: 'object', properties: { count: { type: 'number' }, guests: { type: 'number' }, hours: { type: 'number' }, budget: { type: 'number' },
+    date: { type: 'string' }, time: { type: 'string' }, zone: { type: 'string' }, client: { type: 'string' }, address: { type: 'string' } } } },
+  required: ['intents'] } };
+
+function mode() { return String(process.env.TURN_READER_SHADOW || 'customers').toLowerCase(); }
+function enabled(isQA) { const m = mode(); return m === 'all' || (m === 'customers' && !isQA); }
+
+const money = n => '$' + (Number(n) || 0).toFixed(2);
+const qtyOf = li => Number(li && (li.qty || li.quantity)) || 1;
+const nz = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+
+function prompt(message, ctx) {
+  const b = ctx.basket || [], sh = ctx.shown || [];
+  return 'Conversation step: ' + (ctx.step || 'ready') + '\n\nRachel\'s last message:\n"""\n' + String(ctx.lastReply || '(none)').slice(-2500) + '\n"""\n\nBasket:\n'
+    + (b.length ? b.map((li, i) => 'L' + (i + 1) + ': ' + qtyOf(li) + 'x ' + String(li.name || li.label || '') + ' — ' + money(li.price) + ' ea').join('\n') : '(empty)')
+    + '\n\nProducts Rachel just showed or offered:\n' + (sh.length ? sh.map((p, i) => 'P' + (i + 1) + ': ' + p.name + (p.price ? ' — ' + money(p.price) : '')).join('\n') : '(none)')
+    + '\n\nCustomer message:\n"""\n' + String(message).slice(0, 3000) + '\n"""';
+}
+
+const memo = new Map();
+async function callModel(user, opts) {
+  const key = process.env.ANTHROPIC_API_KEY;
+  if (!key) return null;
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), opts.timeoutMs || 12000);
+  try {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST', signal: ctl.signal,
+      headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify({ model: MODEL, max_tokens: 600, temperature: 0, system: [{ type: 'text', text: SYSTEM, cache_control: { type: 'ephemeral' } }],
+        tools: [TOOL], tool_choice: { type: 'tool', name: 'read' }, messages: [{ role: 'user', content: user }] }),
+    });
+    const j = await r.json();
+    if (!r.ok) { console.log('[turn-reader] model error ' + r.status + ': ' + JSON.stringify(j).slice(0, 160)); return null; }
+    try { require('./ai-spend.js').record('turn-reader', MODEL, j.usage, { qa: opts.qa }); } catch (e) {}
+    const use = (j.content || []).find(c => c.type === 'tool_use' && c.name === 'read');
+    return use && use.input && typeof use.input === 'object' ? use.input : null;
+  } catch (e) {
+    console.log('[turn-reader] no answer (' + (e.name === 'AbortError' ? 'timeout' : e.message) + ')');
+    return null;
+  } finally { clearTimeout(timer); }
+}
+
+// ctx: { step, lastReply, basket, shown, qa } -> Promise<reading|null>
+function read(message, ctx = {}) {
+  const m = String(message || '').trim();
+  if (!m || /^__/.test(m)) return Promise.resolve(null);
+  const user = prompt(m, ctx);
+  const now = Date.now();
+  for (const [k, v] of memo) if (now - v.at > 10 * 60000) memo.delete(k);
+  if (!memo.has(user)) memo.set(user, { at: now, p: callModel(user, ctx).catch(() => null) });
+  return memo.get(user).p;
+}
+
+// The code's checks on a reading: numbers point at real lines / products, counts in range, the quote is the customer's.
+function check(r, message, ctx = {}) {
+  const problems = [];
+  if (!r || typeof r !== 'object') return { ok: false, problems: ['no reading'] };
+  const b = ctx.basket || [], sh = ctx.shown || [];
+  const intents = (Array.isArray(r.intents) ? r.intents : []).filter(i => INTENTS.includes(i));
+  if (!intents.length) problems.push('no intent');
+  const ops = Array.isArray(r.ops) ? r.ops : [];
+  for (const o of ops) {
+    if (['remove', 'set_qty', 'units', 'replace'].includes(o.op) && !(o.line >= 1 && o.line <= b.length)) problems.push(o.op + ' L' + o.line + ': no such line');
+    if (['replace', 'add'].includes(o.op) && !(o.product >= 1 && o.product <= sh.length)) problems.push(o.op + ' P' + o.product + ': no such product');
+    if (['set_qty', 'units'].includes(o.op) && !(o.qty >= 1 && o.qty <= 2000)) problems.push(o.op + ' qty ' + o.qty);
+    if (o.op === 'add_new' && !String(o.name || '').trim()) problems.push('add_new with no name');
+  }
+  if (r.quote && nz(message).indexOf(nz(r.quote)) < 0) problems.push('quote not in the message');
+  return { ok: !problems.length, problems, intents, ops };
+}
+
+// What the code did, as basket changes: before/after line lists -> {removed, changed, added}.
+function basketDiff(before, after) {
+  const key = li => String(li.product_id || '') || nz(li.name);
+  const A = new Map(), out = { removed: [], changed: [], added: [] };
+  for (const li of after || []) A.set(key(li), li);
+  const B = new Map();
+  for (const li of before || []) { B.set(key(li), li); const a = A.get(key(li)); if (!a) out.removed.push(li); else if (qtyOf(a) !== qtyOf(li)) out.changed.push({ line: li, from: qtyOf(li), to: qtyOf(a) }); }
+  for (const li of after || []) if (!B.has(key(li))) out.added.push(li);
+  return out;
+}
+
+const sameProduct = (p, li) => !!(p && li) && ((p.product_id && li.product_id && String(p.product_id) === String(li.product_id)) || nz(p.name) === nz(li.name));
+const words = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9]+/).filter(w => w.length >= 4 && !/^(?:bottle|bottles|pack|cans|wine|with)$/.test(w));
+
+// Compare a checked reading with the turn's outcome. out: { basketAfter, stateIn, stateOut, action }.
+// -> [{ kind, detail }] — empty = agree.
+function compare(chk, ctx, out) {
+  const d = [];
+  if (!chk || !chk.ok) return d;
+  const b = ctx.basket || [], sh = ctx.shown || [], after = out.basketAfter || [];
+  const diff = basketDiff(b, after);
+  const explained = new Set();   // after/before lines a reader op accounts for
+  const has = (pred) => after.find(pred);
+  for (const o of chk.ops) {
+    const li = b[o.line - 1], p = sh[o.product - 1];
+    if (o.op === 'remove') { if (has(a => sameProduct(li, a))) d.push({ kind: 'remove_not_done', detail: li.name }); else explained.add('r:' + nz(li.name)); }
+    if (o.op === 'set_qty') { const a = has(x => sameProduct(li, x)); if (!a) d.push({ kind: 'qty_line_gone', detail: li.name + ' -> ' + o.qty }); else if (qtyOf(a) !== o.qty) d.push({ kind: 'qty_differs', detail: li.name + ': reader ' + o.qty + ', code ' + qtyOf(a) }); explained.add('c:' + nz(li.name)); }
+    if (o.op === 'units') { explained.add('c:' + nz(li.name)); const a = has(x => sameProduct(li, x)); if (a && qtyOf(a) === qtyOf(li)) d.push({ kind: 'units_not_done', detail: li.name + ' -> ' + o.qty + ' units' }); }
+    if (o.op === 'replace') {
+      const a = has(x => sameProduct(p, x));
+      if (!a) d.push({ kind: 'replace_not_added', detail: li.name + ' -> ' + p.name });
+      else if (has(x => sameProduct(li, x)) && !sameProduct(p, li)) d.push({ kind: 'replace_added_beside', detail: p.name + ' added, ' + li.name + ' kept' });
+      else if (o.qty && qtyOf(a) !== o.qty) d.push({ kind: 'replace_qty_differs', detail: p.name + ': reader ' + o.qty + ', code ' + qtyOf(a) });
+      explained.add('r:' + nz(li.name)); explained.add('a:' + nz(p.name)); explained.add('c:' + nz(p.name));
+    }
+    if (o.op === 'add') {
+      const a = has(x => sameProduct(p, x)), was = b.find(x => sameProduct(p, x));
+      if (!a) d.push({ kind: 'add_not_done', detail: p.name + (o.qty ? ' x' + o.qty : '') });
+      else if (o.qty && qtyOf(a) - (was ? qtyOf(was) : 0) !== o.qty) d.push({ kind: 'add_qty_differs', detail: p.name + ': reader +' + o.qty + ', code +' + (qtyOf(a) - (was ? qtyOf(was) : 0)) });
+      explained.add('a:' + nz(p.name)); explained.add('c:' + nz(p.name));
+    }
+    if (o.op === 'add_new') {
+      const w = words(o.name), hit = diff.added.concat(diff.changed.map(c => c.line)).find(x => w.some(t => words(x.name).includes(t)));
+      if (hit) { explained.add('a:' + nz(hit.name)); explained.add('c:' + nz(hit.name)); }
+      // not added: a search / options list is a fine outcome for a product not shown yet — not a disagreement
+    }
+  }
+  // Changes the reading does not account for, on a turn the reader says is not a build / list / reset.
+  // (placing an order empties the cart: not a removal)
+  // A basket built from an empty cart is a build, whatever the message was (an event answer, a cocktail list...).
+  const builds = !b.length || chk.intents.some(i => ['product_list', 'event_request', 'new_order', 'saved_basket', 'cancel'].includes(i)) || out.action === 'placed_order';
+  if (!builds) {
+    for (const x of diff.removed) if (!explained.has('r:' + nz(x.name))) d.push({ kind: 'unexpected_remove', detail: x.name });
+    for (const x of diff.added) if (!explained.has('a:' + nz(x.name))) d.push({ kind: 'unexpected_add', detail: x.name + ' x' + qtyOf(x) });
+    for (const c of diff.changed) if (!explained.has('c:' + nz(c.line.name))) d.push({ kind: 'unexpected_qty', detail: c.line.name + ' ' + c.from + ' -> ' + c.to });
+  }
+  // Checkout: yes / place at the order summary must place it.
+  if (out.stateIn === 'order:confirm' && chk.intents.some(i => i === 'place_order' || i === 'confirm_yes') && !chk.intents.includes('question') && !chk.ops.length
+      && out.action !== 'placed_order') d.push({ kind: 'yes_at_summary_not_placed', detail: 'action ' + out.action + ', state ' + out.stateOut });
+  // A question alone never changes the basket.
+  if (chk.intents.length && chk.intents.every(i => i === 'question' || i === 'chit_chat') && (diff.removed.length || diff.added.length || diff.changed.length))
+    d.push({ kind: 'question_changed_basket', detail: diff.removed.length + ' removed, ' + diff.added.length + ' added, ' + diff.changed.length + ' changed' });
+  return d;
+}
+
+const fs = require('fs');
+const FILE = process.env.TURN_READER_FILE || require('./data-dir.js').file('turn-reader-shadow.jsonl');
+function record(row) { try { fs.appendFile(FILE, JSON.stringify(Object.assign({ ts: new Date().toISOString() }, row)) + '\n', () => {}); } catch (e) {} }
+
+// The whole shadow pass for one turn: await the reading, check, compare, log, record. Never throws.
+async function shadow(message, ctx, outcomeFn, meta = {}) {
+  try {
+    const r = await read(message, ctx);
+    if (!r) { record(Object.assign({}, meta, { message: String(message).slice(0, 1500), read: false })); return; }
+    const chk = check(r, message, ctx);
+    const out = outcomeFn();
+    const dis = chk.ok ? compare(chk, ctx, out) : [];
+    const row = Object.assign({}, meta, { message: String(message).slice(0, 1500), last_reply: String(ctx.lastReply || '').slice(-600), state_in: out.stateIn, state_out: out.stateOut,
+      code_intent: out.intent, action: out.action, reading: { intents: chk.intents, ops: (chk.ops || []).map(o => describeOp(o, ctx)), answer: r.answer || '', facts: r.facts || {} },
+      checked: chk.ok, problems: chk.problems, agree: chk.ok && !dis.length, disagreements: dis });
+    record(row);
+    console.log('[turn-reader] shadow: ' + chk.intents.join('+') + (chk.ops.length ? ' | ' + row.reading.ops.join('; ') : '') + ' — '
+      + (!chk.ok ? 'reading FAILED the check (' + chk.problems.join('; ') + ')' : dis.length ? 'DISAGREES: ' + dis.map(x => x.kind + ' (' + x.detail + ')').join('; ') : 'agrees with the code'));
+  } catch (e) { console.log('[turn-reader] shadow error: ' + e.message); }
+}
+
+function describeOp(o, ctx) {
+  const li = (ctx.basket || [])[o.line - 1], p = (ctx.shown || [])[o.product - 1];
+  const L = li ? li.name : 'L' + o.line, P = p ? p.name : 'P' + o.product;
+  switch (o.op) {
+    case 'remove': return 'remove ' + L;
+    case 'set_qty': return L + ' = ' + o.qty;
+    case 'units': return L + ' = ' + o.qty + ' units';
+    case 'replace': return L + ' -> ' + P + (o.qty ? ' x' + o.qty : '');
+    case 'add': return 'add ' + P + (o.qty ? ' x' + o.qty : '');
+    case 'add_new': return 'add new "' + o.name + '"' + (o.qty ? ' x' + o.qty : '');
+    default: return JSON.stringify(o);
+  }
+}
+
+// The shown products in the order Rachel's last reply lists them (by price, else by name), so P numbers follow her numbering.
+function orderByReply(shown, lastReply) {
+  const r = String(lastReply || ''), rl = r.toLowerCase();
+  const pos = p => {
+    const pr = Number(p && p.price);
+    if (pr) { const i = r.indexOf('$' + pr.toFixed(2)); if (i >= 0) return i; }
+    const i = rl.indexOf(String((p && p.name) || '').toLowerCase().split(/\s+[-–—]\s+/)[0]);
+    return i >= 0 ? i + 0.5 : Infinity;
+  };
+  return (shown || []).map((p, k) => ({ p, k, at: pos(p) })).sort((a, b) => (a.at - b.at) || (a.k - b.k)).map(x => x.p);
+}
+
+module.exports = { orderByReply, read, check, compare, basketDiff, shadow, enabled, mode, INTENTS, FILE, prompt };

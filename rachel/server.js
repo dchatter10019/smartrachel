@@ -2754,10 +2754,30 @@ app.post('/chat', async (req, res) => {
   {
     const evSt0 = getState(sessionKey), evIn = events.stateLabel(evSt0), evBasket0 = events.basketOf(evSt0), evMsg = message;
     if (events.ctx()) events.ctx().basket0 = evBasket0;
+    // TURN READER, shadow (turn-reader.js; DC, Dec 4): the model reads this message with the state the turn starts in; after
+    // the reply is sent its reading is compared with what the code did -> turn-reader-shadow.jsonl. Changes no reply.
+    let trShadow = null;
+    try {
+      const TR = require('./turn-reader.js');
+      if (TR.enabled(isQA) && evMsg && !/^__/.test(String(evMsg))) {
+        let b0 = []; try { b0 = JSON.parse(evSt0.lastLineItems || '[]') || []; } catch (e) {}
+        let sh0 = []; try { if (evSt0.lastShownAt && Date.now() - evSt0.lastShownAt < 6 * 3600000) sh0 = JSON.parse(evSt0.lastShownProducts || '[]') || []; } catch (e) {}
+        const lr0 = String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || '');
+        const trCtx = { step: evIn, lastReply: lr0, basket: b0, shown: TR.orderByReply(require('./edit-reader.js').shownFor(sh0, lr0, evSt0.pendingAddOffer || null), lr0), qa: !!isQA };
+        TR.read(evMsg, trCtx);   // started now, in parallel with the turn
+        trShadow = (ev) => TR.shadow(evMsg, trCtx, () => {
+          const stA = flowState[sessionKey]; let bA = []; try { bA = JSON.parse((stA && stA.lastLineItems) || '[]') || []; } catch (e) {}
+          return { basketAfter: bA, stateIn: evIn, stateOut: events.stateLabel(stA), action: ev && ev.action, intent: ev && ev.intent };
+        }, { session: sessionKey, channel: events.channelOf(format, context), qa: !!isQA });
+      }
+    } catch (e) { console.log('[turn-reader] not started: ' + e.message); }
     const _jE = res.json.bind(res);
     res.json = (payload) => {
-      try { if (message !== '__greeting__') events.finish({ st: flowState[sessionKey], stateIn: evIn, basketBefore: evBasket0, sessionKey, format, context, email, isQA, reply: payload && (payload.text || payload.response), message: evMsg }); } catch (e) {}
-      return _jE(payload);
+      let evOut = null;
+      try { if (message !== '__greeting__') evOut = events.finish({ st: flowState[sessionKey], stateIn: evIn, basketBefore: evBasket0, sessionKey, format, context, email, isQA, reply: payload && (payload.text || payload.response), message: evMsg }); } catch (e) {}
+      const sent = _jE(payload);
+      if (trShadow) { const f = trShadow; trShadow = null; setImmediate(() => f(evOut)); }
+      return sent;
     };
   }
   {
@@ -6253,7 +6273,16 @@ app.post('/chat', async (req, res) => {
     // A count-less second item: "Add 3 Tito's 750ml and a case of Stella" (one number) -> ref "Tito's 750ml"; added 1
     // Tito's and dropped the Stella silently (Oct 9, staging). classify-intent.js namesAnotherItem.
     const anotherItem = clsIntent === 'add_item' && clsRef ? require('./classify-intent.js').namesAnotherItem(message, clsRef) : '';
-    if (clsIntent === 'add_item' && (isMultiItem || multiName || anotherItem)) { console.log('[add-item] multi-item/multi-name — deferring' + (anotherItem ? ' (names another item: ' + JSON.stringify(anotherItem) + ')' : '')); clsIntent = null; }
+    // The model reads how many products the message names (fact reader adds), not the "&" / "and" in a name: "add the 2 bottles of
+    // Bread & Butter Pinot Grigio" was two names to multiName, the turn went to the LLM and it SWAPPED a line instead of adding 2
+    // (Dec 4 smoke, slack-list-picks-dec4, ~half the runs; found by the turn reader shadow). One add read = one product.
+    let oneAddRead = null;
+    if (clsIntent === 'add_item' && !isMultiItem && (multiName || anotherItem)) {
+      try { const fA = await FR.factsFor(message, { qa: isQA }), adA = (fA && Array.isArray(fA.adds)) ? fA.adds : null;
+        if (adA && adA.length === 1) { oneAddRead = adA[0]; console.log('[add-item] the model read ONE product (' + JSON.stringify(adA[0].product) + ') — not deferred for ' + (multiName ? 'the "&"/"and" in the name' : 'another item ' + JSON.stringify(anotherItem)));
+          FR.gap('add_item_count', 'disagree', { products: multiName ? 'several names' : 'another item: ' + anotherItem }, { products: 1, product: adA[0].product }, frCtx); } } catch (e) {}
+    }
+    if (clsIntent === 'add_item' && (isMultiItem || ((multiName || anotherItem) && !oneAddRead))) { console.log('[add-item] multi-item/multi-name — deferring' + (anotherItem ? ' (names another item: ' + JSON.stringify(anotherItem) + ')' : '')); clsIntent = null; }
     // A bare CATEGORY ("Add beers as well", "add some wine", "add seltzers") is not one product to look up: the model adds it
     // (sized for the event when there is one). Dec 3, DC's email (Foodie For All, 10012): "I dont see any beers. Add beers as
     // well" -> add-item searched "beers" (0 rows) -> "I couldn't find beers at the store" while the store has dozens.

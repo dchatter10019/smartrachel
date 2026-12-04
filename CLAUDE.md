@@ -1591,6 +1591,25 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   search ("Jameson Irish Whiskey 750ML" found only Triple Triple); a fuzzy stand-in in another size puts its own 750 mL first.
   The model's own "Done! Here's what changed" under the code's list is removed. Scenarios 226-229, qa/unit/slack-dec4.test.js.
 
+- TURN READER — one model reads every message, the code acts (DC, Dec 4: "why can't we rely on the model for interpretation of
+  all conversations? We run into these issues constantly using regex" -> yes). Step 1 = SHADOW, changes no reply:
+  rachel/turn-reader.js, ONE forced-tool Sonnet 4.6 call (RACHEL_TURN_MODEL; 12s; memoized; ai-spend kind turn-reader) started
+  in server.js where the event wrapper is installed (every /chat channel), given the step (events.stateLabel), Rachel's last
+  reply, the basket as L1.. and the shown products as P1.. (edit-reader shownFor); returns intents (answer / confirm_yes / place_order
+  / edit_basket / pick_option / product_list / event_request / search / question / proposal / order_details / fees / address /
+  saved_basket / new_order / cancel / complaint / chit_chat / other), ops (remove / set_qty / units / replace / add / add_new) and
+  facts. After the reply is sent, check() (numbers exist, qty 1..2000, quote in the message) and compare() with what the code did
+  (basket before/after, order:confirm -> placed_order, a question that changed the basket, changes no op explains) ->
+  RACHEL_DATA_DIR/turn-reader-shadow.jsonl + "[turn-reader] shadow: ... agrees / DISAGREES". TURN_READER_SHADOW = customers
+  (default, QA skipped for cost) | all | off (ops/staging.sh forwards it). Report: ops/turn-reader-report.py [--hours N --qa].
+  Next: review a few days of real disagreements, then hand over path by path (checkout yes, edits, picks, proposal, address) and
+  delete the regex readers each replaces; regex stays for mechanical parsing (prices, sizes, Slack markup, phones, zips), age
+  stays on parseAgeAnswer. qa/unit/turn-reader.test.js. On staging (Dec 4): 176/176 checked readings agree after two prompt /
+  comparison fixes (P numbers follow Rachel's numbered list; a remove line with a count = set_qty), ~$0.004 a message.
+  Its first catch: "add the 2 bottles of Bread & Butter Pinot Grigio" was deferred by add-item's multiName / namesAnotherItem
+  regex (the "&" = two names) -> the LLM swapped a line about half the runs; now the fact reader's ONE add keeps it on add-item
+  ([add-item] the model read ONE product ... not deferred; FR.gap add_item_count).
+
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days
   so PDFs sent before Oct 15 still open (ask DC first; nginx).
