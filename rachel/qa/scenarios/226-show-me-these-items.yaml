@@ -1,0 +1,14 @@
+name: show-me-these-items-not-task
+# Dec 4 (DC on Slack): a proposal PDF + "show me these items" -> the 11 lines were listed, then "I haven't done this one yet:
+# • show me these items  Want me to go ahead?". Asking to SEE the list is answered by the list (instructions.js SHOW_ASK).
+# Plain = the path Slack, email and rachel_chat share (rule 8).
+tags: [list]
+format: plain
+turns:
+  - send: reset
+  - send: "yes I am over 21"
+  - send: "60 E 42nd St, New York, NY 10165"
+  - send: "3 x Ketel One Vodka 1L\n2 x Campari 750ML\n4 x Ruffino Prosecco 750ML\nshow me these items"
+    expect:
+      contains: ["Ketel One", "Campari"]
+      not_contains: ["haven't done", "go ahead"]

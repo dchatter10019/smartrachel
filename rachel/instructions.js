@@ -84,6 +84,7 @@ const has = (text, w) => new RegExp('\\b' + w.replace(/[.*+?^${}()|[\]\\']/g, '.
 // before/after: basket line arrays. A quantity instruction ("… count to 5") counts as handled only if
 // a matching line now has that quantity, or the reply names the item/type AND the number; any other
 // instruction is handled when the reply or a changed line mentions one of its keywords.
+const SHOW_ASK = /^\s*(?:please\s+|pls\s+|hey\s+)?(?:(?:can|could|would|will)\s+you\s+(?:please\s+)?)?(?:show|list|display|read|pull up|give|tell)\s+(?:me\s+|us\s+)?(?:back\s+)?(?:(?:all|each)\s+(?:of\s+)?)?(?:these|those|the|this|them|it|my|what(?:'s|’s| is| are)?\s+(?:in|on))\b(?:\s+(?:items?|products?|lines?|list|basket|cart|order|drinks?|bottles?|file|pdf|proposal|attachment|sheet|ones?|the|this|that|it|my|for me|please))*\s*[.!?]*\s*$|^\s*what(?:'s|’s| is| are)\s+(?:in|on)\s+(?:the|this|that|my)\s+(?:file|pdf|proposal|attachment|sheet|list|basket|cart)\s*[.!?]*\s*$/i;
 function unaddressed(instrs, reply, before, after) {
   const r = norm(reply);
   const key = it => norm(it.name || it.label);
@@ -103,6 +104,10 @@ function unaddressed(instrs, reply, before, after) {
   const FIELD = /^\s*(?:[-•*]\s*)?(?:(?:client|customer|event|total|our|estimated|approx(?:imate)?|max(?:imum)?|overall)\s+)?(?:head ?count|guests?|guest count|number of (?:guests|people)|people|attendees|budget|duration|length|event (?:date|time|length)|date|delivery (?:time|date|address|window|contact)|address|time|location|venue|occasion|event type|client|company|(?:on-?site |delivery )?contact|phone(?: number)?|cell|mobile|tel|e-?mail|name|po(?: number)?|window|requests?|special requests?|notes?|menu|drinks?|beverages?|theme|style|preferences?|crowd|demographics?|comments?|details)(?:\s+(?:items?|selections?|list|requests?|choices?|options?))?\s*:/i;
   return instrs.filter(instr => {
     if (APPROVAL.test(String(instr))) return false;
+    // A request to SEE the list ("show me these items", "list them", "what's in the pdf") is answered by the basket the reply
+    // lists (Dec 4, DC on Slack: a proposal PDF + "show me these items" got the 11 lines, then "I haven't done this one yet:
+    // • show me these items  Want me to go ahead?").
+    if ((after || []).length && SHOW_ASK.test(String(instr))) return false;
     // A bare link line (Gmail turns a typed address into "<https://www.google.com/maps/search/...>") is not a task (Dec 3)
     if (/^\s*(?:[-•*]\s*)?<?\s*https?:\/\/\S+\s*>?\s*$/i.test(String(instr)) || /^\s*[<>]\s*$/.test(String(instr))) return false;
     // Order intent alone ("want to order", "I'd like to place the order") — the reply's order offer answers it (Nov 30).
@@ -239,4 +244,4 @@ function uniqueProductFor(want, shown) {
   return fits.length === 1 ? fits[0] : null;
 }
 
-module.exports = { joinArrowWraps, VERDICT, splitInstructions, unaddressed, keywords, applyCountInstructions, arrowSwaps, uniqueProductFor };
+module.exports = { SHOW_ASK, joinArrowWraps, VERDICT, splitInstructions, unaddressed, keywords, applyCountInstructions, arrowSwaps, uniqueProductFor };

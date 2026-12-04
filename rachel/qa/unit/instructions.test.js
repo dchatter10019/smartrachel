@@ -88,6 +88,13 @@ console.log('descriptor words out of search text');
   t('a swap only NARRATED (basket unchanged) is not done', unaddressed(['Remy Cointreau -&gt; Cointreau 750 ML'], reply, before, before), ['Remy Cointreau -&gt; Cointreau 750 ML']);
   t('a swap asked about in a question is handled', unaddressed(['Rose from Provence -&gt; can we do whispering agnel?'], reply, before, before), []);
   t('one sentence claims the other swap, the next asks about this one: handled', unaddressed(['Rose from Provence -&gt; can we do whispering agnel?'], "*Cointreau Orange Liqueur - 750 ML* is swapped in. Just let me know which Whispering Angel size you'd like and I'll update the rosé too!", before, before), []);
+  { const basket = [{ name: 'Ketel One Vodka - 1 L', qty: 3 }];
+    t('Dec 4: "show me these items" with the list shown is done', unaddressed(['3 x Ketel One Vodka 1L', 'show me these items'], 'Here is your list:', [], basket), []);
+    t('"what\'s in the pdf?" with the list shown is done', unaddressed(["what's in the pdf?"], 'Here is your list:', [], basket), []);
+    const SA = require('../../instructions.js').SHOW_ASK;
+    t('a show ask with a change in it is not a plain show ask', ['show me cheaper vodka', 'show me a different gin', 'list the items without Campari'].map(x => SA.test(x)), [false, false, false]);
+    t('plain show asks', ['show me these items', 'can you list them?', 'show me the basket', "what's in the file"].map(x => SA.test(x)), [true, true, true, true]);
+    t('"show me these items" with an empty basket is not done', unaddressed(['show me these items'], 'Sorry', [], []), ['show me these items']); }
   t('a swap applied in the basket is done', unaddressed(['Remy Cointreau -&gt; Cointreau 750 ML'], reply, before, [{ name: 'Cointreau Orange Liqueur - 750 ML', qty: 1 }]), []);
 }
 {
