@@ -89,8 +89,14 @@ function findAddress(text) {
     // code and the zip. Real (Oct 5, DC): it went to the LLM, which rebuilt the basket for 02151 but never changed the
     // address — proposals and the order still said 332 Pine St, SF.
     const SFX = '(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Way|Pl|Place|Ct|Court|Pkwy|Parkway|Ter|Terrace|Sq|Square|Hwy|Highway|Cir|Circle|Plaza|Row|Wharf|Pier)';
-    const m2 = t.match(new RegExp('\\b(\\d{1,6}\\s+(?:[A-Za-z0-9\'.-]+\\s+){0,4}?' + SFX + '\\.?)\\s+((?:[A-Z][A-Za-z.\'-]+\\s+){1,3}?)([A-Z]{2})\\s+(\\d{5})(?:-\\d{4})?\\b'));
-    if (m2) return m2[1].trim() + ', ' + m2[2].trim() + ', ' + m2[3] + ' ' + m2[4];
+    // A unit between the street and the city is kept (F-0362, Dec 3, DC's "Request for a Quote" email: "192 Mercer Street
+    // Floor 6 New York NY 10012" was found only by the fact reader's model). Never a 5-digit unit (FL 32216 = Florida + zip).
+    const UNITC = '(?:[Ff]loor|FLOOR|[Ff]l\\.?|[Ss]uite|SUITE|[Ss]te\\.?|STE|[Aa]pt\\.?|APT|[Aa]partment|[Uu]nit|UNIT|[Rr]oom|[Rr]m\\.?|#)\\s*#?\\s*(?!\\d{5}\\b)[A-Za-z0-9-]{1,6}|\\d{1,3}(?:st|nd|rd|th)\\s+[Ff]loor';
+    const m2 = t.match(new RegExp('\\b(\\d{1,6}\\s+(?:[A-Za-z0-9\'.-]+\\s+){0,4}?' + SFX + '\\.?)(?:,?\\s+(' + UNITC + '))?,?\\s+((?:[A-Z][A-Za-z.\'-]+\\s+){1,3}?)([A-Z]{2})\\s+(\\d{5})(?:-\\d{4})?\\b'));
+    if (m2) {
+      if (m2[2]) console.log('[addr] comma-less address with a unit read in code: ' + JSON.stringify(m2[0]));
+      return m2[1].trim() + ', ' + (m2[2] ? m2[2].trim() + ', ' : '') + m2[3].trim() + ', ' + m2[4] + ' ' + m2[5];
+    }
     return null;
   }
   return (found.find(f => f.cue) || found[0]).a;

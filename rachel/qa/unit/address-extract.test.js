@@ -60,5 +60,11 @@ eq('zip: zip+4', zipOf('100 Federal St, Floor 6, Boston, MA 02110-1234'), '02110
   const comp = [['6426', 'street_number'], ['Bowden Rd', 'route'], ['Jacksonville', 'locality'], ['FL', 'administrative_area_level_1'], ['32216', 'postal_code']].map(([short_name, t]) => ({ short_name, types: [t] }));
   eq('Florida + zip is not a floor', F(comp, '6426 Bowden Rd, Jacksonville, FL 32216'), '6426 Bowden Rd, Jacksonville, FL 32216');
   eq('a real floor is kept', F(comp, '6426 Bowden Rd Fl 3, Jacksonville, FL 32216'), '6426 Bowden Rd, Fl 3, Jacksonville, FL 32216'); }
+// F-0362 (Dec 3, DC's email): a comma-less address with a unit between the street and the city.
+{ const FA = require('../../address-extract.js').findAddress;
+  eq('comma-less + Floor 6', FA('*Address: *192 Mercer Street Floor 6 New York NY 10012\n<https://www.google.com/maps/search/x>\n*Delivery Date: *12/9'), '192 Mercer Street, Floor 6, New York, NY 10012');
+  eq('comma-less + Suite', FA('100 Main St Suite 200 Boston MA 02110'), '100 Main St, Suite 200, Boston, MA 02110');
+  eq('comma-less, no unit unchanged', FA('375 Revere St Revere MA 02151'), '375 Revere St, Revere, MA 02151');
+  eq('comma-less FL + zip is no unit', FA('6426 Bowden Rd Jacksonville FL 32216'), '6426 Bowden Rd, Jacksonville, FL 32216'); }
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

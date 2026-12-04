@@ -1,0 +1,15 @@
+name: fix-f-0362-commaless-address-with-floor
+# F-0362 (Dec 3, DC's "Request for a Quote" email, Foodie For All): "*Address: *192 Mercer Street Floor 6 New York NY 10012"
+# (no commas, a "Floor 6" unit between the street and the city) — the code's address readers found nothing (the comma-less
+# fallback allowed no unit) and only the fact reader's model reading saved it ("[fact-reader] code MISSED delivery_address").
+# The comma-less reader now keeps a unit after the street suffix.
+tags: [address]
+format: plain
+turns:
+  - send: reset
+  - send: "Hi Rachel,\n\nPlease send a quote.\n\n*Address: *192 Mercer Street Floor 6 New York NY 10012\n<https://www.google.com/maps/search/192+Mercer+Street+Floor+6+New+York+NY+10012?entry=gmail&source=g>\n*Delivery Date: *12/9\n*Delivery Time: *2-4pm\n*Menu Items: *White wines, beer, hard seltzer for 70 people\n*Client Budget: *$650"
+    expect: {contains: ["21"]}
+  - send: "yes"
+    expect:
+      matches: "(?i)192 Mercer|10012"
+      log_not_contains: ["code MISSED delivery_address"]
