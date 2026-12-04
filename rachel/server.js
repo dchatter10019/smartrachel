@@ -3010,7 +3010,12 @@ app.post('/chat', async (req, res) => {
       // "one more bottle" / "2 extra bottles" (F-0337: "add one more bottle of X" was read by nothing)
       const digitMatchQ = message.match(/\b(\d+)\s*(?:(?:more|extra|additional)\s+)?(bottle|bottles|case|cases|pack|packs)\b/i);
       const wordMatchQ = digitMatchQ ? null : msgLower.match(/\b(a|an|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?:(?:more|extra|additional)\s+)?bottle/);
-      const patQ = digitMatchQ ? parseInt(digitMatchQ[1]) : wordMatchQ ? wordToNumQ[wordMatchQ[1]] : null;
+      // "make it 1x Cointreau ... — $49.99 ea = $149.97" (F-0359): a typed "Nx <product>" count on ONE line, prices cut
+      // first (a pasted line's "= $149.97" total is never a count; "24 x 12 OZ" is a pack, not a count).
+      const noPriceQ = String(message || '').replace(/\$\s*\d[\d,.]*/g, ' ');
+      const xCountsQ = (digitMatchQ || wordMatchQ || /\n/.test(noPriceQ.trim())) ? [] : [...noPriceQ.matchAll(/(?:^|[\s(•*])(\d{1,4})\s*x\s+(?=\*?[A-Za-z])/gi)];
+      const xQ = xCountsQ.length === 1 ? parseInt(xCountsQ[0][1]) : null;
+      const patQ = digitMatchQ ? parseInt(digitMatchQ[1]) : wordMatchQ ? wordToNumQ[wordMatchQ[1]] : xQ;
       if (patQ) state.lastDetectedQty = patQ;   // until the model's reading arrives
       // The MODEL's reading of this message decides (Nov 30, DC: "build it"): ONE product added with a count = that count;
       // several products, or none, = no single remembered count (the pattern's guess is undone). No reading = the pattern.
@@ -3018,7 +3023,14 @@ app.post('/chat', async (req, res) => {
       FR.factsFor(message, { qa: isQA }).then(f => {
         if (!f) return;
         const a = Array.isArray(f.adds) ? f.adds : [];
-        const mQ = a.length === 1 && Number(a[0].qty) > 0 ? Number(a[0].qty) : null;
+        let mQ = a.length === 1 && Number(a[0].qty) > 0 ? Number(a[0].qty) : null;
+        // A typed "Nx <product>" count beats a model count the customer never typed (F-0359: the model read the pasted
+        // "$49.99 ea = $149.97" as 3 for "make it 1x Cointreau ..."). Not a reader gap — the code read the typed count.
+        if (xQ && patQ === xQ) {
+          const typedM = mQ != null && new RegExp('(^|[^\\d.,])' + mQ + '(?![\\d.,]*\\d)').test(noPriceQ.replace(/\b\d+(?:\.\d+)?\s*(?:oz|ml|l|liter|litre)\b/gi, ' '));
+          console.log('[qty] typed count ' + xQ + ' (an "' + xQ + 'x <product>" line' + (mQ && mQ !== xQ ? (typedM ? '' : '; the model\'s count ' + mQ + ' is not a number the customer typed — not used') : '') + ')');
+          if (mQ && mQ !== xQ && !typedM) mQ = xQ;
+        }
         // A reader gap only where the CODE could have read a count (F-0337): the model's 1 for an add with no count typed
         // ("add X — 8 OZ — $32.99") is its default, and a count the model read as no single add (a quantity change "change X
         // to 100 bottles", two products) is the model's decision — neither is wording the code missed. Logged, not recorded.

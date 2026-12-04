@@ -1,0 +1,21 @@
+name: fix-f-0359-pasted-line-typed-count
+# Dec 3 (F-0359, DC on Slack): 3x Cointreau in the cart, DC pasted Rachel's own line back as
+# "make it 1x Cointreau Orange Liqueur - 750 ML — $49.99 ea = $149.97". The edit reader set the line to 1 (right), but the
+# remembered order count came from the fact reader alone, which read the pasted total ($149.97 = 3 x $49.99) as 3, and the
+# code's count reader (only "N bottles / cases / packs") read nothing -> "code MISSED order_quantity" + a remembered 3.
+# Now the code reads a typed "Nx <product>" count (prices cut first) and keeps it when the model's count is not a number the
+# customer typed.
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "1 Rockefeller Plaza, New York, NY 10020"
+  - send: "3 x Cointreau Orange Liqueur 750ml\n2 x Tito's Handmade Vodka 750ml"
+    expect:
+      matches: "(?i)3\\s*x\\s*\\*?Cointreau"
+  - send: "make it 1x Cointreau Orange Liqueur - 750 ML — $43.96 ea = $131.88"
+    expect:
+      log_contains: ["[qty] typed count 1"]
+      log_not_contains: ["code MISSED order_quantity", "[qty] remembered count 3"]
+  - send: "show my basket"
+    expect:
+      matches: "(?i)\\b1\\s*x\\s*\\*?Cointreau"
