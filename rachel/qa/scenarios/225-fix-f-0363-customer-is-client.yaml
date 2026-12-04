@@ -1,0 +1,15 @@
+name: fix-f-0363-customer-is-client
+# Dec 3 (F-0363, DC's email): "Please change the Service fee to 8% and make the delivery fee to 0 and create e pdf
+# proposal. The Customer is Foodie For All". The code's proposal-request reader only knew "proposal for X", so the
+# client was read by the fact reader alone -> "code MISSED client". Now "the client / customer is X" in a sentence is
+# read in code. Plain = the email path's /chat (rule 8).
+format: plain
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "11 Madison Ave, New York, NY 10010"
+  - send: "2 bottles of Josh Cellars Cabernet Sauvignon 750ml and 2 bottles of La Marca Prosecco 750ml"
+  - send: "Please change the Service fee to 8% and make the delivery fee to 0 and create e pdf proposal. The Customer is Foodie For All"
+    expect:
+      log_contains: ["Foodie For All"]
+      log_not_contains: ["code MISSED client"]

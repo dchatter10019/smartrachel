@@ -175,6 +175,18 @@ function proposalRequestFields(msg, now = new Date()) {
     const c = m[1].replace(SIGNOFF, '').trim();
     if (c && !NOT_CLIENT.test(c) && !new RegExp('^' + MON_RE + '(?:\\s|$)', 'i').test(c) && !/\d/.test(c)) out.client = c;
   }
+  // "The Customer is Foodie For All" / "the client's name is Acme" as a sentence (F-0363, Dec 3: only the fact reader read it).
+  // The name must start with a capital and not be a verb phrase ("our client is hosting 40 people").
+  if (!out.client) {
+    const k = s.match(/(?:^|[.!?;,]\s*|\band\s+)(?:the\s+)?(?:client|customer)(?:'s)?(?:\s+name)?\s+is\s*:?\s*["“']?([A-Z][^,.;!?\n"”]{0,60}?)["”']?\s*(?:[,.;!?]|\s+(?:dated|please|thanks?)\b|$)/i);
+    if (k && /^[A-Z]/.test(k[1])) {
+      const c = k[1].replace(SIGNOFF, '').trim();
+      if (c && !NOT_CLIENT.test(c) && !new RegExp('^' + MON_RE + '(?:\\s|$)', 'i').test(c) && !/\d/.test(c) && c.split(/\s+/).length <= 6 && !/^(?:tbd|tba|n\/?a|none|unknown)$/i.test(c)) {
+        out.client = c;
+        console.log('[proposal] client read from "the customer/client is ...": ' + JSON.stringify(c));
+      }
+    }
+  }
   const d = normalizeEventDate(s, now);
   if (d.date) out.date = d.text;
   return out.client || out.date ? out : null;

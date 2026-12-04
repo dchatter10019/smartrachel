@@ -49,5 +49,13 @@ eq('a numeric date in a sentence', fd('Event is on 11/14, about 40 guests.'), 'N
 eq('"on Saturday"', fd('We need it for the party on Saturday.'), 'Saturday');
 eq('a bare "Sat" is not a date', fd('Sat Bhai bottles'), '');
 
+// F-0363 (Dec 3, DC's email): "The Customer is Foodie For All" after the proposal ask
+const prf = m => { const r = require('../../event-date.js').proposalRequestFields(m, now); return r && r.client || ''; };
+eq('F-0363 "The Customer is X" sentence', prf('Please change the Service fee to 8% and make the delivery fee to 0 and / create e pdf proposal. The Customer is Foodie For All'), 'Foodie For All');
+eq('"the client is X."', prf('Make the proposal please. The client is Acme Corp.'), 'Acme Corp');
+eq('"our client is hosting" is no client', prf('Our client is hosting 40 people, send a proposal'), '');
+eq('"The client is TBD" is no client', prf('The client is TBD. Send the proposal'), '');
+eq('"proposal for X" still read', prf('make a proposal for Goody'), 'Goody');
+
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');
