@@ -1727,6 +1727,18 @@ async function confirmDates(texts, isQA) {
     if (!f.event_date) { console.log('[event-date] the patterns read ' + JSON.stringify(d) + ', the model reads no date — not used: ' + JSON.stringify(t.replace(/\s+/g, ' ').slice(0, 100))); FR.gap('event_date', 'DISAGREE', d, null, { said: t.slice(0, 300), qa: isQA }); }
   }));
 }
+// TURN READING (turn-reader.js, rule 11): the model's reading of THIS turn's message, started when the turn starts. The paths handed
+// over to it ask turnReading() and act on the checked reading; null = no reading (timeout / switched off) -> the old reading, logged.
+const TURN_READING = new Map();
+async function turnReading(sessionKey, message) {
+  const t = TURN_READING.get(String(sessionKey));
+  if (!t || t.msg !== message) return null;
+  const TR = require('./turn-reader.js');
+  const r = await t.p.catch(() => null);
+  const chk = TR.check(r, message, t.ctx);
+  if (!chk.ok) { console.log('[turn-reader] reading NOT used — ' + chk.problems.join('; ')); return null; }
+  return chk;
+}
 function threadEventDate(sessionKey) {
   const ED = require('./event-date.js');
   const list = threadCustomerEmails(sessionKey);
@@ -2829,13 +2841,13 @@ app.post('/chat', async (req, res) => {
     let trShadow = null;
     try {
       const TR = require('./turn-reader.js');
-      if (TR.enabled(isQA) && evMsg && !/^__/.test(String(evMsg))) {
+      if ((TR.enabled(isQA) || TR.deciding()) && evMsg && !/^__/.test(String(evMsg))) {
         let b0 = []; try { b0 = JSON.parse(evSt0.lastLineItems || '[]') || []; } catch (e) {}
         let sh0 = []; try { if (evSt0.lastShownAt && Date.now() - evSt0.lastShownAt < 6 * 3600000) sh0 = JSON.parse(evSt0.lastShownProducts || '[]') || []; } catch (e) {}
         const lr0 = String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || '');
         const trCtx = { step: evIn, lastReply: lr0, basket: b0, shown: TR.orderByReply(require('./edit-reader.js').shownFor(sh0, lr0, evSt0.pendingAddOffer || null), lr0), qa: !!isQA };
-        TR.read(evMsg, trCtx);   // started now, in parallel with the turn
-        trShadow = (ev) => TR.shadow(evMsg, trCtx, () => {
+        TURN_READING.set(String(sessionKey), { msg: evMsg, ctx: trCtx, p: TR.read(evMsg, trCtx) });   // started now, in parallel with the turn
+        if (TR.enabled(isQA)) trShadow = (ev) => TR.shadow(evMsg, trCtx, () => {
           const stA = flowState[sessionKey]; let bA = []; try { bA = JSON.parse((stA && stA.lastLineItems) || '[]') || []; } catch (e) {}
           return { basketAfter: bA, stateIn: evIn, stateOut: events.stateLabel(stA), action: ev && ev.action, intent: ev && ev.intent };
         }, { session: sessionKey, channel: events.channelOf(format, context), qa: !!isQA });
@@ -6211,7 +6223,13 @@ app.post('/chat', async (req, res) => {
     const hasOrderIntent = orderPhrase && !orderNegated && ownListN < 2;
     // "place the order" right after Rachel showed the order summary and asked "Shall I go ahead and place this order?" IS the yes
     // (Dec 4, DC on Slack: two "place the order" in a row each re-showed the same summary; only a bare "yes" placed it).
-    if (hasOrderIntent && state.orderStep === 'confirm' && !state.proposalStep && /^\W*(?:(?:ok(?:ay)?|yes|yeah|yep|sure|great|perfect|please|pls|now|go ahead(?: and)?|just|ya)[\s,!.]+)*(?:please\s+)?(?:place|submit|confirm|finali[sz]e|complete|send|put (?:in|through))\s+(?:the|this|my|that|it|our)?\s*(?:order)?(?:\s+(?:now|please|pls|then))*\W*$/i.test(message)
+    // The MODEL decides at the order summary (rule 11): with a reading, order wording there goes to the confirm step untouched and
+    // turn-reader atConfirm decides; the pattern below is only the fallback.
+    const atSummaryM = hasOrderIntent && state.orderStep === 'confirm' && !state.proposalStep && /\bplace this order\?|\bShall I (?:go ahead and )?place\b/i.test(String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || ''));
+    const decSummaryM = atSummaryM ? (await turnReading(sessionKey, message).then(c => (c ? require('./turn-reader.js').atConfirm(c) : null)).catch(() => null)) : null;
+    if (decSummaryM) {
+      console.log('[order] order wording at the order summary — the model decides there (' + decSummaryM + ')');
+    } else if (hasOrderIntent && state.orderStep === 'confirm' && !state.proposalStep && /^\W*(?:(?:ok(?:ay)?|yes|yeah|yep|sure|great|perfect|please|pls|now|go ahead(?: and)?|just|ya)[\s,!.]+)*(?:please\s+)?(?:place|submit|confirm|finali[sz]e|complete|send|put (?:in|through))\s+(?:the|this|my|that|it|our)?\s*(?:order)?(?:\s+(?:now|please|pls|then))*\W*$/i.test(message)
       && /\bplace this order\?|\bShall I (?:go ahead and )?place\b/i.test(String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || ''))) {
       console.log('[order] "' + message.slice(0, 40) + '" at the order summary = yes, place it');
       message = 'yes'; msgLower = 'yes';
@@ -7354,18 +7372,29 @@ app.post('/chat', async (req, res) => {
         try { const fsC = FR.feesShape(((await FR.factsFor(message, { qa: isQA })) || {}).fees); if (fsC) { feeAtConfirm = true; console.log('[order] fee change at confirm read by the fact reader: ' + JSON.stringify(fsC)); } } catch (e) {}
       }
       if (feeAtConfirm) console.log('[order] fee change at confirm — checkout kept, the summary is shown again with it');
-      const isChange0 = !feeAtConfirm && /\b(add|also|remove|drop|take out|swap|replace|change|instead|different|another|more|less|fewer|update|edit)\b/i.test(message) && !yesWords.some(w => msgLower === w);
+      let isChange0 = !feeAtConfirm && /\b(add|also|remove|drop|take out|swap|replace|change|instead|different|another|more|less|fewer|update|edit)\b/i.test(message) && !yesWords.some(w => msgLower === w);
       // Yes / no as WHOLE words (Nov 11, DC on Claude Code: "Can you find a cheaper la crema Pinot" contained "no" — pi-NO-t
       // — and was taken as a no; with a placed order being replaced, the summary was put straight back, so the question was
       // never answered. A substring "sure" in "I'm not sure" would have been a YES that places the order.)
       const wordIn = (list) => list.some(w => new RegExp('(?:^|[^a-z\']){1}' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![a-z])', 'i').test(msgLower));
-      const saysNoC = wordIn(noWords) || /\b(?:don'?t|do not|cancel|hold off|stop)\b/i.test(msgLower) || cls === 'confirm_no';
-      const saysYesC = !saysNoC && !/\bnot\s+(?:sure|ok|okay|yet)\b/i.test(msgLower) && (wordIn(yesWords) || /\b(?:place it|place the order|do it|yes please)\b/i.test(msgLower));
-      // A question or a search at confirm ("can you find a cheaper X?", "what other pinots do you have", "any cheaper
-      // options?") leaves checkout like a change, so it gets answered (details kept for re-entry).
-      const isAskC = !feeAtConfirm && !isChange0 && !saysYesC && !saysNoC
-        && (/\?\s*$/.test(message) || /^\s*(?:can|could|would|will|do|does|is|are|what|which|how|why|show|find|any|search|look)\b/i.test(message)
-          || /\b(?:cheaper|less expensive|pricier|alternatives?|options?|recommend|suggest|instead)\b/i.test(message) || cls === 'recommend' || cls === 'product_query');
+      // THE MODEL DECIDES (rule 11; turn-reader.js atConfirm): yes / no / a change / a question at the order summary. The word
+      // patterns below are used only when there is no reading (timeout, switched off), and that is logged.
+      const trC = feeAtConfirm ? null : await turnReading(sessionKey, message);
+      const decC = trC ? require('./turn-reader.js').atConfirm(trC) : null;
+      let saysNoC, saysYesC, isAskC;
+      if (decC) {
+        saysYesC = decC === 'yes'; saysNoC = decC === 'no'; isAskC = decC === 'question';
+        if (decC === 'change') isChange0 = true; else isChange0 = false;
+        console.log('[order] at the order summary the model read: ' + decC + ' (' + trC.intents.join('+') + (trC.ops.length ? ', ' + trC.ops.length + ' cart op(s)' : '') + ')');
+      } else {
+        if (!feeAtConfirm) console.log('[order] at the order summary — no model decision (' + (trC ? trC.intents.join('+') : 'no reading') + '), the word patterns decide');
+        saysNoC = wordIn(noWords) || /\b(?:don'?t|do not|cancel|hold off|stop)\b/i.test(msgLower) || cls === 'confirm_no';
+        saysYesC = !saysNoC && !/\bnot\s+(?:sure|ok|okay|yet)\b/i.test(msgLower) && (wordIn(yesWords) || /\b(?:place it|place the order|do it|yes please)\b/i.test(msgLower));
+        // A question or a search at confirm leaves checkout like a change, so it gets answered (details kept for re-entry).
+        isAskC = !feeAtConfirm && !isChange0 && !saysYesC && !saysNoC
+          && (/\?\s*$/.test(message) || /^\s*(?:can|could|would|will|do|does|is|are|what|which|how|why|show|find|any|search|look)\b/i.test(message)
+            || /\b(?:cheaper|less expensive|pricier|alternatives?|options?|recommend|suggest|instead)\b/i.test(message) || cls === 'recommend' || cls === 'product_query');
+      }
       if (isAskC) { askAtConfirmTurn = true; console.log('[order] question at confirm — leaving checkout so it is answered: ' + JSON.stringify(message).slice(0, 80)); }
       const isChange = isChange0 || isAskC;
       if (feeAtConfirm) {

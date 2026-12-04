@@ -23,4 +23,4 @@ turns:
     expect:
       matches: "placed|confirmed|submitted"
       not_contains: ["Shall I go ahead"]
-      log_contains: ["at the order summary = yes, place it"]
+      log_contains: ["at the order summary the model read: yes"]

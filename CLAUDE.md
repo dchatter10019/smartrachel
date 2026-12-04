@@ -1652,6 +1652,16 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   mentions is not a limit); a saved model limit is re-read by the model once and dropped when it reads none. Scenario 231,
   qa/unit/dec4-email-rose.test.js. Catalog: "Wölffer Estate Wine - 750 ML" $4.39 (10012) is filed as rosé — looks mispriced.
 
+- TURN READER HANDOVER, step 1 — the ORDER SUMMARY (Dec 4, DC: "yes start now"; rule 11). The turn reader now runs on EVERY /chat
+  message (QA too; TURN_READER=off switches decisions off, TURN_READER_SHADOW still controls the shadow log) and its reading is kept
+  for the turn (server.js TURN_READING / turnReading(): checked by TR.check, else null). At "Shall I go ahead and place this order?"
+  the model decides (turn-reader.js atConfirm: yes / no / change / question; fees, details and address stay with their handlers):
+  the confirm step's yes / no / question word patterns and the "place the order" = yes shortcut run only when there is no reading
+  ("[order] at the order summary the model read: yes (...)" / "... no model decision (...), the word patterns decide"). Every /chat
+  channel (Slack, WhatsApp, rachel_chat; email orders keep the order reader). Cost: ~$0.004 a message for every message (was
+  customers only). Scenario 232 ("hmm hold on — is there a cheaper Kim Crawford?" = question, "looks great, ship it" = yes); 227.
+  Next: picks from a list, add-item, cart edits, the address step, proposal asks — each deletes the patterns it replaces.
+
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days
   so PDFs sent before Oct 15 still open (ask DC first; nginx).

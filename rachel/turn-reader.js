@@ -70,6 +70,21 @@ const TOOL = { name: 'read', description: 'What the customer message means in th
 
 function mode() { return String(process.env.TURN_READER_SHADOW || 'customers').toLowerCase(); }
 function enabled(isQA) { const m = mode(); return m === 'all' || (m === 'customers' && !isQA); }
+// The reading DECIDES on the paths handed over to it (rule 11, Dec 4): it runs for every message (QA too) unless switched off.
+function deciding() { return String(process.env.TURN_READER || 'on').toLowerCase() !== 'off'; }
+
+// At the order summary ("Shall I place this order?"): the model's checked reading -> yes | no | change | question | null.
+// null = nothing to decide from (no reading / failed the check / details or fees, which their own handlers read).
+function atConfirm(chk) {
+  if (!chk || !chk.ok) return null;
+  const has = i => chk.intents.includes(i);
+  if (has('fees') || has('order_details') || has('address')) return null;
+  if (chk.ops.length || has('edit_basket') || has('product_list') || has('pick_option') || has('event_request') || has('saved_basket')) return 'change';
+  if (has('question') || has('search') || has('complaint')) return 'question';
+  if (has('confirm_no') || has('cancel') || has('new_order')) return 'no';
+  if (has('confirm_yes') || has('place_order')) return 'yes';
+  return null;
+}
 
 const money = n => '$' + (Number(n) || 0).toFixed(2);
 const qtyOf = li => Number(li && (li.qty || li.quantity)) || 1;
@@ -247,4 +262,4 @@ function orderByReply(shown, lastReply) {
   return (shown || []).map((p, k) => ({ p, k, at: pos(p) })).sort((a, b) => (a.at - b.at) || (a.k - b.k)).map(x => x.p);
 }
 
-module.exports = { orderByReply, read, check, compare, basketDiff, shadow, enabled, mode, INTENTS, FILE, prompt };
+module.exports = { orderByReply, read, check, compare, basketDiff, shadow, enabled, mode, INTENTS, FILE, prompt, deciding, atConfirm };
