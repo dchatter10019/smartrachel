@@ -14,6 +14,12 @@ function swapPhrase(text) {
   // the question is the last sentence that asks (Rachel closes with it)
   const qs = t.split(/\n+/).filter(l => /\?/.test(l));
   const q = qs.length ? qs[qs.length - 1] : '';
+  // Options offered as the REPLACEMENT for a line, the question asked after them (Dec 4, DC on Slack: "For the Jermann Pinot
+  // Grigio replacement (6x, 750 mL), here are your options ... Which would you like for the 6 bottles?" -> the pick was ADDED
+  // beside the 1.5 L Mezzacorona stand-in).
+  const rp = t.match(/\b(?:for|as)\s+(?:the|a|your)\s+(.{3,80}?)\s+(?:replacement|substitute|stand-?in|swap)\b/i)
+    || t.match(/\b(?:replacement|substitute|stand-?in|alternatives?)\s+for\s+(?:the\s+|your\s+)?(.{3,80}?)(?:\s+bottles?)?\s*(?:\(|,|:|\?|\.|\s+[—–-]\s|\s+here\b|$)/im);
+  if (rp && q) return { oneOf: false, what: rp[1].trim() };
   if (!q) return null;
   // The named thing ends at the question mark, a comma, or "and regenerate / send ... the proposal".
   const END = '(?:\\s+bottles?)?\\s*(?:\\)|\\?|,|\\s+and\\s+(?:then\\s+)?(?:re-?generate|re-?send|send|update|redo|make|create|re-?do)\\b|$)';

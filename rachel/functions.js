@@ -486,7 +486,7 @@ async function buildPackage(iv) {
   // just as reliably as an exactly-matching size in every case tested.
   function stripSizeFromSearchTerm(term) {
     return String(term || '')
-      .replace(/\b\d+(\.\d+)?\s*m?[lL]\b/g, '')       // 750mL, 1L, 1.75L, 750 ml
+      .replace(/\b\d+(\.\d+)?\s*m?l\b/gi, '')       // 750mL, 750ML (was case-sensitive: "750ML" stayed, Dec 4), 1L, 1.75L, 750 ml
       .replace(/\b\d+(\.\d+)?\s*(oz|OZ)\b/g, '')       // 12oz, 12 OZ
       .replace(/\b\d+\s*x\s*\d+\s*(oz|OZ|m?[lL])?\b/g, '') // 6x12, 24x12oz
       .replace(/\b(\d+[\s-]?)?pack\b/gi, '')             // 6 pack, 6-pack, pack
@@ -662,7 +662,7 @@ async function buildPackage(iv) {
       }
       if (scored.length > 0) {
         console.log('[doSearch] fuzzy fallback (brand-word broad search) matched:', JSON.stringify(cleanedTerm), '->', scored.map(function(s){return s.product.name + ' (' + s.score.toFixed(2) + ')';}).join(', '));
-        return scored.map(function(s) { return s.product; });
+        return await with750Sibling(scored.map(function(s) { return s.product; }), cleanedTerm);
       }
     }
 
@@ -681,7 +681,7 @@ async function buildPackage(iv) {
         var categoryScored = scoreCandidates(cleanedTerm, categoryResults, typeKeyword);
         if (categoryScored.length > 0) {
           console.log('[doSearch] fuzzy fallback (type-keyword broad search) matched:', JSON.stringify(cleanedTerm), '->', categoryScored.map(function(s){return s.product.name + ' (' + s.score.toFixed(2) + ')';}).join(', '));
-          return categoryScored.map(function(s) { return s.product; });
+          return await with750Sibling(categoryScored.map(function(s) { return s.product; }), cleanedTerm);
         }
       }
     }
@@ -718,6 +718,26 @@ async function buildPackage(iv) {
     return results.some(function(p) { return normalizeSizeStr(p.sizeStr).indexOf(requestedSize) >= 0 || productHasSize(p, requestedSize); });
   }
 
+  // A stand-in the fuzzy fallback found in another size ("Jermann Pinot Grigio" -> Mezzacorona Pinot Grigio - 1.5 L) when the
+  // customer named no size: the same product's 750 mL, when the store has it, goes first — 750 mL is the default for wine and
+  // spirits (DC, Dec 1; Dec 4 on Slack the 1.5 L went in and the 750 mL was only found when he asked again).
+  async function with750Sibling(list, askedTerm) {
+    try {
+      if (!list.length || extractRequestedSize(askedTerm)) return list;
+      var top = list[0], txt = String(top.sizeStr || top.size || '') + ' ' + String(top.name || '');
+      if (/\b750\s*ml\b/i.test(txt) || !/\b(?:1(?:\.5|\.75)?|3)\s*l\b|\b(?:187|200|375|500)\s*ml\b/i.test(txt)) return list;
+      var cat = String(top.category || top.productCategory || '').toLowerCase();
+      if (cat && !/wine|liquor|spirit|sparkling|champagne/.test(cat)) return list;
+      var core = String(top.name || '').replace(/\s*[-–—]\s*\d+(?:\.\d+)?\s*(?:ml|l|lt|oz)\b.*$/i, '').replace(/\s*\d+(?:\.\d+)?\s*(?:ml|l|lt)\b/i, '').trim();
+      if (core.length < 5) return list;
+      var nzs = function (x) { return String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, ''); };
+      var sib = (await rawSearch(core)).filter(function (r) { var t = String(r.sizeStr || r.size || '') + ' ' + String(r.name || ''); return /\b750\s*ml\b/i.test(t) && nzs(r.name).indexOf(nzs(core)) === 0; });
+      if (!sib.length) return list;
+      console.log('[doSearch] stand-in ' + JSON.stringify(top.name) + ' for ' + JSON.stringify(askedTerm) + ' — its 750 mL goes first: ' + sib[0].name + ' (750 mL default)');
+      return [sib[0]].concat(list.filter(function (r) { return (r.product_id || r.name) !== (sib[0].product_id || sib[0].name); }));
+    } catch (e) { return list; }
+  }
+
   async function doSearch(term, searchCategory) {
     try {
       // Expand any colloquial brand nickname to the catalog's formal name up front —
@@ -739,6 +759,18 @@ async function buildPackage(iv) {
       }
       if (results.length > 0) {
         bestSoFar = results;
+        // A size written the way one product's NAME has it ("750ML") finds only that product: "Jameson Irish Whiskey 750ML"
+        // returned just "Jameson Triple Triple Irish Whiskey 750ML" while "Jameson Irish Whiskey - 750 ML" is on the shelf
+        // (Dec 4, DC on Slack, 10022: his pasted cart line came back as Triple Triple). A short result for a sized term is
+        // merged with the size-stripped search, so the closest name wins.
+        if (requestedSize && results.length <= 2) {
+          var cleanT0 = stripSizeFromSearchTerm(term);
+          if (cleanT0 && cleanT0 !== term) {
+            var seen0 = new Set(results.map(function (r) { return r.product_id || r.id || r.name; }));
+            var more0 = (await rawSearch(cleanT0)).filter(function (r) { return !seen0.has(r.product_id || r.id || r.name); });
+            if (more0.length) { console.log('[doSearch] sized term found ' + results.length + ' — merged ' + more0.length + ' from ' + JSON.stringify(cleanT0)); results = results.concat(more0); bestSoFar = results; }
+          }
+        }
         if (resultsMatchRequestedSize(results, requestedSize)) return results;
       }
 

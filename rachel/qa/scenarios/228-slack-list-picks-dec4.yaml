@@ -1,0 +1,24 @@
+name: slack-list-picks-dec4
+# Dec 4 (DC on Slack, 300 Park Ave 10022, Foodie For All list). (1) "Jameson Irish Whiskey 750ML" found only "Jameson Triple
+# Triple Irish Whiskey 750ML" (the "750ML" matched that one name) — the plain Jameson is on the shelf (functions.js doSearch
+# merges the size-stripped search). (2) "Jermann Pinot Grigio" (not carried) stood in as Mezzacorona 1.5 L — the 750 mL of the
+# stand-in goes first. (3) "add 10 Kendall-Jackson Vintner’s Reserve Chardonnay" listed 6 Chardonnays instead of adding the
+# exact one at 10. (4) "i meant add the 2 bottles of X" added 1. Plain = the /chat path Slack, email and rachel_chat share.
+format: plain
+tags: [list]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "300 Park Ave, New York, NY 10022"
+  - send: "Jameson Irish Whiskey 750ML x 2\nJermann Pinot Grigio x 6\nTito's Handmade Vodka x 4"
+    expect:
+      contains: ["Jameson Irish Whiskey - 750 ML"]
+      not_contains: ["Triple Triple", "Pinot Grigio - 1.5 L"]
+  - send: "add 10 Kendall-Jackson Vintner’s Reserve Chardonnay"
+    expect:
+      matches: "10x Kendall-Jackson Vintner's Reserve Chardonnay"
+      not_contains: ["Which one would you like", "How many bottles"]
+  - send: "i meant add the 2 bottles of Bread & Butter Pinot Grigio - 750 ML"
+    expect:
+      contains: ["2x Bread"]
+      not_contains: ["How many bottles"]

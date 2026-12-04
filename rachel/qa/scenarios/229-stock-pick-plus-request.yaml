@@ -1,0 +1,18 @@
+name: stock-pick-plus-request
+# Dec 4 (DC on Slack, 300 Park Ave 10022): the store had 10 of the 12 Kendall-Jackson Chardonnay asked; Rachel offered similar
+# wines for the other 2. "use J. Lohr Estates Riverstone Chardonnay - 750 ML — $15.39\nuse any other Pinot Grigio ..." let the
+# offer lapse (two lines), and the model REPLACED all 10 Kendall-Jackson with J. Lohr. Now one line of a longer message picks
+# the option (2 added, the KJ line kept) and the other lines go on. Live stock: KJ 10 at 10022 on Dec 4 (catalog data).
+format: plain
+tags: [list]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "300 Park Ave, New York, NY 10022"
+  - send: "Kendall-Jackson Vintner's Reserve Chardonnay x 12\nTito's Handmade Vodka x 4"
+    expect: {contains: ["J. Lohr Estates Riverstone Chardonnay"]}
+  - send: "use J. Lohr Estates Riverstone Chardonnay - 750 ML — $15.39\nalso what pinot grigios do you have around $15?"
+    expect:
+      contains: ["2x J. Lohr"]
+      log_contains: ["[stock] the rest of the message goes on"]
+      log_not_contains: ["confirm-substitute] line replaced: \"Kendall-Jackson"]

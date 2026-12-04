@@ -18,7 +18,9 @@ function basketLineFor(items, itemName) {
   const nameW = origW.filter(w => !PACKW.test(w));
   let bestI = -1, bestS = 0;
   (items || []).forEach((it, i) => {
-    const iw = new Set(nrmW(it.name || it.label));
+    // the line's label (what the customer first asked for) counts too: "Jermann Pinot Grigio" is the Mezzacorona line that stands
+    // in for it, not the Santa Margherita listed first (Dec 4, DC on Slack)
+    const iw = new Set(nrmW(it.name || it.label).concat(it.name && it.label ? nrmW(it.label) : []));
     const s = origW.filter(w => iw.has(w)).length;
     if (s < need || !nameW.some(w => iw.has(w))) return;
     if (s > bestS) { bestS = s; bestI = i; }

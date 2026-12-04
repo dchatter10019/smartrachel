@@ -4836,6 +4836,19 @@ app.post('/chat', async (req, res) => {
         const nzR = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
         const done = [], failed = [];
         let askQtyR = '';
+        // A pick from Rachel's add-item options list takes the count the customer gave when asking ("add 10 Kendall-Jackson ..."
+        // -> options -> the pick; Dec 4, DC on Slack: "How many bottles would you like?" after he had said 10).
+        if (pendAddI && !pendAddI.used && pendAddI.qty > 1 && Date.now() - (pendAddI.at || 0) < 30 * 60 * 1000) for (const o of v.ops) {
+          if (o.op === 'add' && !o.qty && o.product && (pendAddI.options || []).some(n => nzR(n) === nzR(o.product.name))) { o.qty = pendAddI.qty; pendAddI.used = true; console.log('[edit-reader] add ' + o.product.name + ' — count ' + o.qty + ' from the add-item ask'); }
+        }
+        // An "add" of a product Rachel offered as the replacement for a basket line ("For the Jermann Pinot Grigio replacement
+        // ... Which would you like for the 6 bottles?") replaces that line (swap-target.js) unless the message says add / also.
+        if (!require('./add-replace.js').ADD_RE.test(message)) for (const o of v.ops) {
+          if (o.op !== 'add' || !o.product) continue;
+          try { const tg = require('./swap-target.js').swapTarget(ctxR.lastReply, ctxR.basket, o.product.name);
+            if (tg && tg.index >= 0 && !tg.oneOf && !v.ops.some(x => x.item && nzR(x.item.name) === nzR(tg.name))) { o.op = 'replace'; o.item = ctxR.basket[tg.index]; console.log('[edit-reader] add ' + o.product.name + ' -> REPLACES ' + tg.name + ' (Rachel offered it for ' + JSON.stringify(tg.what) + ')'); }
+          } catch (e) {}
+        }
         // swaps and adds first (applyBasketSubstitute reads the live basket each time), then quantities and removals by name
         for (const o of v.ops.filter(x => x.op === 'replace' || x.op === 'add')) {
           const r = await applyBasketSubstitute(sessionKey, email, o.op === 'replace' ? o.item.name : '', o.product.name, o.product.price, o.product.size,
@@ -5003,7 +5016,15 @@ app.post('/chat', async (req, res) => {
           preText = (doneLine + failLine + pdfR).trim();
           if (pdfR) editReaderPdf = true;
           const _jR = res.json.bind(res);
-          res.json = (payload) => { try { const t0 = payload && (payload.text || payload.response); if (typeof t0 === 'string' && preText && t0.indexOf(preText) < 0 && !/^Done —/.test(t0)) { const t = preText + '\n\n' + t0; payload.text = t; payload.response = t; } } catch (e) {} return _jR(payload); };
+          // The model's own "Done! Here's what changed:" under the code's "Done — here are the changes:" said it twice (Dec 4, DC on
+          // Slack): its opening goes, and its bullets for changes the code already listed go.
+          const doneNames = done.map(d => String(d).replace(/^(?:added|removed|replaced)\s+(?:\d+x\s+)?/i, '').split(/:|\s+->|\s+with\s+/)[0].toLowerCase().replace(/[^a-z0-9]/g, '')).filter(x => x.length >= 6);
+          const dedupe = t0 => { if (!/^\s*Done\b/i.test(t0)) return t0;
+            let t1 = t0.replace(/^\s*Done\b[^\n]*\n+/i, '');
+            t1 = t1.split('\n').filter(l => !(/^\s*[-•*]\s/.test(l) && doneNames.some(n => l.toLowerCase().replace(/[^a-z0-9]/g, '').indexOf(n.slice(0, 24)) >= 0))).join('\n').replace(/^\s+/, '');
+            if (/^\s*[-•*]\s/.test(t1)) t1 = 'Also:\n' + t1;
+            console.log('[edit-reader] the model\'s own "Done" opening removed (the code already listed the changes)'); return t1; };
+          res.json = (payload) => { try { const t0 = payload && (payload.text || payload.response); if (typeof t0 === 'string' && preText && t0.indexOf(preText) < 0 && !/^Done —/.test(t0)) { const t = preText + '\n\n' + dedupe(t0); payload.text = t; payload.response = t; } } catch (e) {} return _jR(payload); };
           console.log('[edit-reader] the rest of the message (' + rest.join(', ') + ') goes on — the code\'s edit readers stand aside this turn');
         }
       }
@@ -5856,6 +5877,18 @@ app.post('/chat', async (req, res) => {
         const w = nzS(op.name).slice(0, 10);
         if (w.length >= 5 && nzS(t).indexOf(w) >= 0) { hit = { offer: o, opt: op }; break; }
       }
+      // One LINE of a longer message picks the option (Dec 4, DC on Slack: "use J. Lohr Estates Riverstone Chardonnay - 750 ML —
+      // $15.39\nuse any other Pinot Grigio ..." -> the offer lapsed and the model REPLACED all 10 Kendall-Jackson with J. Lohr
+      // instead of adding the 2 short). The other lines go on as the rest of the message.
+      let stockRest = '';
+      if (!hit && !num && /\n/.test(String(message))) {
+        const ls = String(message).split(/\n+/).map(x => x.trim()).filter(Boolean);
+        for (let li = 0; li < ls.length && !hit; li++) {
+          if (ls[li].length > 100) continue;
+          for (const o of offers) { for (const op of o.options) { const w = nzS(op.name).slice(0, 10); if (w.length >= 5 && nzS(ls[li]).indexOf(w) >= 0) { hit = { offer: o, opt: op }; break; } } if (hit) break; }
+          if (hit) stockRest = ls.filter((x, j) => j !== li).join('\n');
+        }
+      }
       if (hit && hit.opt.spent) { console.log('[stock] pick ' + JSON.stringify(t.slice(0, 40)) + ' — that line was already filled, not added again'); hit = null; }
       if (hit) {
         const op = hit.opt, q = hit.offer.need;
@@ -5867,11 +5900,18 @@ app.post('/chat', async (req, res) => {
         console.log('[stock] pick ' + JSON.stringify(t.slice(0, 40)) + ' -> added ' + q + 'x ' + op.name + ' (for ' + hit.offer.for + ')');
         // The other lines' options stay open with the same numbers (the picked line's are spent).
         if (ps.global && offers.length > 1) { state.pendingStock = Object.assign({}, ps, { offers: ps.offers.map(o => o === hit.offer || (o.for === hit.offer.for) ? Object.assign({}, o, { options: o.options.map(x => Object.assign({}, x, { spent: true })) }) : o), at: Date.now() }); saveFlowState(); }
+        if (stockRest) {
+          state.replyNote = (state.replyNote ? state.replyNote + '\n\n' : '') + 'Added ' + q + 'x ' + op.name + ' — ' + usd(Number(op.price) || 0) + ' ea' + (hit.offer.replaces ? ', in place of the ' + hit.offer.for : ', for the rest of the ' + hit.offer.for) + '.';
+          state.codeDoneThisTurn = (state.codeDoneThisTurn || []).concat(['added ' + q + 'x ' + op.name + ' for the rest of the ' + hit.offer.for + ' (the ' + hit.offer.for + ' line stays as it is)']);
+          saveFlowState();
+          console.log('[stock] the rest of the message goes on: ' + JSON.stringify(stockRest.slice(0, 80)));
+          message = stockRest; msgLower = message.toLowerCase().trim().replace(/\*/g, '').replace(/_/g, '');
+        } else {
         const rSt = 'Added ' + q + 'x ' + op.name + ' — ' + usd(Number(op.price) || 0) + ' ea' + (hit.offer.replaces ? ', in place of the ' + hit.offer.for : ', for the rest of the ' + hit.offer.for) + '.' + basketAfterChange(state) + '\n\nWould you like to see the estimated full price, place the order, generate a PDF proposal, or make any changes?';
         recordTurn(sessionKey, message, rSt, false);
         return res.json({ text: rSt, response: rSt });
-      }
-      console.log('[stock] offer lapsed — reply is not a pick: ' + JSON.stringify(t.slice(0, 60)));
+        }
+      } else console.log('[stock] offer lapsed — reply is not a pick: ' + JSON.stringify(t.slice(0, 60)));
     }
     // Answer to the add-item confirmation ("I found X — $1,099.99 a bottle. Want me to add it? If so,
     // how many bottles?"). A yes or a quantity adds it; anything else lets the offer lapse (logged)
@@ -6079,7 +6119,13 @@ app.post('/chat', async (req, res) => {
     const orderPhrase = clsIntent === 'place_order' || orderIntentRe.test(message) || orderTriggers.some(t => msgLower.includes(t));
     if (orderPhrase && (orderNegated || ownListN >= 2)) console.log('[order] order wording NOT a checkout — ' + (orderNegated ? 'negated ("do not place...")' : 'the message carries its own ' + ownListN + '-item list (built first)') + ' | ' + JSON.stringify(message).slice(0, 70));
     const hasOrderIntent = orderPhrase && !orderNegated && ownListN < 2;
-    if ((hasOrderIntent || (isDirectOrderRequest && !orderNegated && ownListN < 2)) && state.orderStep && state.orderStep !== 'placing' && !state.proposalStep) {
+    // "place the order" right after Rachel showed the order summary and asked "Shall I go ahead and place this order?" IS the yes
+    // (Dec 4, DC on Slack: two "place the order" in a row each re-showed the same summary; only a bare "yes" placed it).
+    if (hasOrderIntent && state.orderStep === 'confirm' && !state.proposalStep && /^\W*(?:(?:ok(?:ay)?|yes|yeah|yep|sure|great|perfect|please|pls|now|go ahead(?: and)?|just|ya)[\s,!.]+)*(?:please\s+)?(?:place|submit|confirm|finali[sz]e|complete|send|put (?:in|through))\s+(?:the|this|my|that|it|our)?\s*(?:order)?(?:\s+(?:now|please|pls|then))*\W*$/i.test(message)
+      && /\bplace this order\?|\bShall I (?:go ahead and )?place\b/i.test(String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || ''))) {
+      console.log('[order] "' + message.slice(0, 40) + '" at the order summary = yes, place it');
+      message = 'yes'; msgLower = 'yes';
+    } else if ((hasOrderIntent || (isDirectOrderRequest && !orderNegated && ownListN < 2)) && state.orderStep && state.orderStep !== 'placing' && !state.proposalStep) {
       // An explicit order request always restarts the flow. Real bug: a crash mid-entry
       // left orderStep='confirm' on disk; the next 'place the order' didn't trigger and
       // fell into the stale confirm handler ('$0.00 estimated'). Same guard proposals have.
@@ -6215,6 +6261,10 @@ app.post('/chat', async (req, res) => {
       console.log('[add-item] ref ' + JSON.stringify(clsRef) + ' is a category, not a product — deferring to the model'); clsIntent = null;
     }
     if (clsIntent === 'add_item' && clsRef && !state.orderStep && !state.proposalStep) {
+      // The count the customer gave ("add the 2 bottles of J. Lohr ...") — the classifier read none, the fact reader did (Dec 4,
+      // DC on Slack: added 1, the reply said nothing of the 2).
+      if (!(clsQty > 1)) { try { const adF = (((await FR.factsFor(message, { qa: isQA }).catch(() => null)) || {}).adds) || [];
+        if (adF.length === 1 && Number(adF[0].qty) > 1 && Number(adF[0].qty) <= 500 && new RegExp('\\b' + Number(adF[0].qty) + '\\b').test(message) && !/\b(?:case|cases|pack|packs)\b/i.test(String(adF[0].unit || ''))) { clsQty = Number(adF[0].qty); console.log('[add-item] count ' + clsQty + ' from the fact reader'); } } catch (e) {} }
       try {
         // A name from Rachel's own recent option list is that product — never re-searched
         // (multipick.js matchListedByName). Several listed fits -> ask among THOSE only.
@@ -6290,6 +6340,18 @@ app.post('/chat', async (req, res) => {
           const nz = x => String(x || '').toLowerCase().replace(/\s+/g, '');
           const bySize = prods.filter(pr => nz(pr.sizeStr || pr.size).indexOf(want) >= 0 || nz(pr.name).indexOf(want) >= 0);
           if (bySize.length) prods = bySize;
+        }
+        // The one product whose name carries every word the customer wrote IS the one asked for — added, never offered among
+        // others (Dec 4, DC on Slack: "add 10 Kendall-Jackson Vintner’s Reserve Chardonnay" listed it with 5 other Chardonnays).
+        let addExactFit = false;
+        if (prods.length > 1 && !listed) {
+          const fw = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’'`]/g, '').replace(/-/g, ' ');
+          const SIZEW = /^(?:\d+(?:\.\d+)?(?:ml|l|oz|lt|liter|litre)?|ml|l|oz|bottles?|btls?|cans?|of|the|a|an|and|please)$/;
+          const want = fw(clsRef).split(/[^a-z0-9.]+/).filter(w => w && !SIZEW.test(w));
+          const fits = want.length >= 2 ? prods.filter(pr => { const nw = new Set(fw(pr.name).split(/[^a-z0-9.]+/)); return want.every(w => nw.has(w) || nw.has(w.replace(/s$/, ''))); }) : [];
+          let pick = fits.length === 1 ? fits[0] : null;
+          if (!pick && fits.length > 1) { const f750 = fits.filter(pr => /\b750\s*ml\b/i.test(String(pr.sizeStr || pr.size || '') + ' ' + pr.name)); if (f750.length === 1 && !sizeM) pick = f750[0]; }
+          if (pick) { addExactFit = true; console.log('[add-item] exact fit ' + JSON.stringify(pick.name) + ' for ' + JSON.stringify(clsRef) + ' — added, the other ' + (prods.length - 1) + ' not offered'); prods = [pick]; }
         }
         console.log('[add-item] ref=' + JSON.stringify(clsRef) + ' matches=' + prods.length);
         events.note({ path: 'add_item' });
@@ -6399,7 +6461,7 @@ app.post('/chat', async (req, res) => {
           if (!listed) {
             const vintage = (pr.name.match(/\b(19[5-9]\d|20[0-4]\d)\b/) || [])[1];
             const why = price >= CONFIRM_ADD_PRICE ? 'price $' + price.toFixed(2) + ' >= $' + CONFIRM_ADD_PRICE
-              : (vintage && message.indexOf(vintage) < 0 ? 'vintage ' + vintage + ' not in the request' : '');
+              : (vintage && message.indexOf(vintage) < 0 && !addExactFit ? 'vintage ' + vintage + ' not in the request' : '');   // the one bottling of the name asked (exact fit) is it, whatever the vintage
             if (why) {
               state.pendingAddOffer = { name: pr.name, price, size, qty: clsQty > 1 ? clsQty : 0, confirm: true };
               saveFlowState();
@@ -6437,7 +6499,11 @@ app.post('/chat', async (req, res) => {
           // "can you add Oyster Bay Sauvignon Blanc" -> 6 options -> "1" replaced the Josh Sauvignon Blanc by the pick path's own rule).
           { let itI = []; try { itI = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
             const intI = AR.intentFor(message, itI, basketLineFor);
-            state.pendingAddIntent = { intent: intI, options: prods.map(pr => pr.name), at: Date.now() }; saveFlowState();
+            state.pendingAddIntent = { intent: intI, options: prods.map(pr => pr.name), qty: clsQty > 1 ? clsQty : 0, at: Date.now() };
+            // what Rachel shows here is what a pick by name / pasted line points at (the edit reader's P list) — Dec 4: the pick
+            // "Kendall-Jackson ... — $16.38" resolved against an older list and added Zaccagnini Pinot Grigio
+            state.lastShownProducts = JSON.stringify(prods.map(pr => ({ name: pr.name, price: parseFloat(pr.salePrice || pr.price) || 0, size: pr.sizeStr || pr.size || '', product_id: pr.product_id || pr.id || '', upc: pr.upc || '' })));
+            state.lastShownAt = Date.now(); saveFlowState();
             console.log('[add-item] options listed - stored decision ' + AR.intentLabel(intI) + ' (' + intI.reason + ') for the next pick'); }
           const rC = 'I found a few options for ' + (SN.aliasFor(message) ? String(message).trim() : clsRef) + ':\n\n' + lines.join('\n') + '\n\nWhich one would you like to add?';
           return res.json({ text: rC, response: rC });
@@ -8420,7 +8486,8 @@ app.post('/chat', async (req, res) => {
             // complaint: a red wine was added at 1x with no question, while the white
             // got asked at order time). If the customer stated a number, use it.
             // A number inside the product's own name ("Knob Creek 12 Year") is not a quantity.
-            const statedQty = /^\d{1,2}$/.test(msgClean.trim()) ? 0 : require('./multipick.js').statedPickQty(msgClean, picked);
+            let statedQty = /^\d{1,2}$/.test(msgClean.trim()) ? 0 : require('./multipick.js').statedPickQty(msgClean, picked);
+            if (statedQty <= 1 && fromAddList && pendAddI && pendAddI.qty > 1) { statedQty = pendAddI.qty; console.log('[pick] count ' + statedQty + ' from the add-item ask'); }
             if (statedQty > 1) {
               try { const it = JSON.parse(state.lastLineItems || '[]'); const nk = s => String(s||'').toLowerCase().replace(/[^a-z0-9]/g,''); const row = it.find(x => nk(x.name).indexOf(nk(picked.name).slice(0,12)) >= 0); if (row) { row.qty = statedQty; row.quantity = statedQty; row.qty_confirmed = true; state.lastLineItems = JSON.stringify(it); saveFlowState(); } } catch (e) {}
               const reply = 'Got it — ' + statedQty + 'x ' + added + ' added to your order.' + basketAfterChange(state) + '\n\nWould you like to see the estimated full price, place the order, generate a PDF proposal, or make any changes?';
