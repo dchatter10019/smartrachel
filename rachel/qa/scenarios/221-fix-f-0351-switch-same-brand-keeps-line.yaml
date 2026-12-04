@@ -1,0 +1,20 @@
+name: fix-f-0351-switch-same-brand-keeps-line
+# Dec 3 nightly (F-0351; pack-standin-pick-qty / fix-f-0023 failing). With 4x Stella 12 x 12 oz CANS in the cart (stand-in
+# for the 24-pack cans), "actually bottles are fine, I'll take the Stella Artois 12pk 11.2 oz Btl" was read by the edit
+# reader as "remove the cans line"; the guard for a switch ("I'll take X") did not apply because the new product's name
+# ("Stella Artois") was read as naming the cans line. The cans were deleted, the bottles only offered, the cart was empty.
+# Now the product after "I'll take / go with / switch to" never counts as naming the line: the line stays for the swap.
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "332 Pine St, San Francisco, CA 94104"
+  - send: "2 x Stella Artois Premium Lager Beer 24 x 12 oz Cans"
+    expect:
+      matches: "(?i)\\b4\\s*x\\s*\\*?Stella[^\\n]*12 x 12 OZ Can"
+  - send: "actually bottles are fine, I'll take the Stella Artois 12pk 11.2 oz Btl"
+    expect:
+      log_not_contains: ["[edit-reader] APPLIED in code: [\"removed Stella Artois Premium Lager 12 x 12 OZ Cans\"]"]
+  - send: "show my basket"
+    expect:
+      matches: "(?i)\\b4\\s*x?\\s*[^\\n]*Stella Artois (?:12pk[^\\n]*Btl|12 x 11\\.2 OZ Bottles)"
+      not_matches: "(?i)12 x 12 OZ Can"

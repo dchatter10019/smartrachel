@@ -152,6 +152,14 @@ function lineNamed(message, line) {
   return lineW.some(w => msgW.includes(w));
 }
 
+// The message without the product it switches TO ("I'll take the Stella Artois 12pk 11.2 oz Btl" -> ""): that product's name
+// shares the brand with the line it replaces, so it never counts as naming the line to take out (Dec 3 nightly,
+// pack-standin-pick-qty / F-0351: "actually bottles are fine, I'll take the Stella Artois 12pk 11.2 oz Btl" removed the
+// 4x Stella CANS line — "Stella" read as naming it — and the bottles were only offered, the cart left empty).
+function withoutSwitchTarget(message) {
+  return String(message || '').replace(/\b(?:go(?:ing)?\s+with|switch(?:ing)?\s+to|change\s+(?:it\s+)?to|let'?s\s+(?:do|get|try)|i'?ll\s+(?:take|have))\b[^.!?;\n]*/gi, ' ');
+}
+
 // The model's ops checked against the basket and the shown products. -> { ok, ops: [{op, index, item, product, qty}], why }
 // Rachel's last reply asked "How many [bottles of] <line> would you like?" -> that basket line's index, else -1.
 function askedQtyLine(lastReply, basket) {
@@ -221,8 +229,10 @@ function validate(reading, basket, message, ctx) {
     if (kind === 'remove' && !(reading.ops || []).some(x => x && (x.op === 'add' || x.op === 'replace')) && message
         && /\b(?:go(?:ing)?\s+with|switch(?:ing)?\s+to|change\s+(?:it\s+)?to|let'?s\s+(?:do|get|try)|i'?ll\s+(?:take|have)|instead)\b/i.test(message)
         && !/\b(?:remove|take\s+(?:out|off)|drop|delete|without|get\s+rid|no\s+more|don'?t\s+(?:need|want)|cancel|cut)\b/i.test(message)
-        && !lineNamed(message, basket[index])) {
+        && !lineNamed(withoutSwitchTarget(message), basket[index])) {
       console.log('[edit-reader] remove L' + o.line + ' NOT applied - the message switches to another product and never names ' + basket[index].name + ' (the add-item route decides)');
+      reading.heldReplace = { name: basket[index].name, qty: parseInt(basket[index].qty || basket[index].quantity || 0, 10) || null };
+      console.log('[edit-reader] held for the next pick: ' + basket[index].name + ' (to be replaced)');
       continue;
     }
     // "They already have White Claw + Yuengling, so remove these" removes nothing else (Nov 25, on-hand.js removalAllowed).

@@ -21,7 +21,8 @@ turns:
   - send: "do you have a ruffino prosecco"
     expect:
       matches: "(?i)Ruffino Prosecco"
-  - send: "*Ruffino Prosecco* — 750 mL — $14.96"
+  # Dec 3: the store's Ruffino Prosecco price is now $16.49 (was $14.96) — the pasted line carries the price Rachel shows
+  - send: "*Ruffino Prosecco* — 750 mL — $16.49"
     expect:
       matches: "(?i)how many"
       not_matches: "(?i)which one would you like"

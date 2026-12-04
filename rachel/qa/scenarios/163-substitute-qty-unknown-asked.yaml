@@ -17,15 +17,16 @@ turns:
       body:
         session_id: "{session}"
         line_items: [{name: "Patrón Silver Tequila - 750 ML", qty: 4, quantity: 4, price: 47.29, size: "750 ML", category: "Liquor"}]
-  - send: "Replace the Bacardi with Buffalo Trace Kentucky Straight Bourbon 750ml"
+  # Dec 3: the plain Buffalo Trace left the 10019 catalog (only $110+ special bottlings) -> Woodford Reserve
+  - send: "Replace the Bacardi with Woodford Reserve Kentucky Straight Bourbon 750ml"
     expect:
       matches: "(?i)how many"
       log_contains: ["[confirm-substitute] quantity unknown - asked customer"]
   - send: "5"
     expect:
-      matches: "(?i)\\b5\\s*x?\\b[^\\n]*buffalo trace"
+      matches: "(?i)\\b5\\s*x?\\b[^\\n]*woodford reserve"
       contains: ["4x Patr"]
       not_matches: "(?i)how many"
       log_contains: ["[confirm-substitute] quantity answer 5 ->"]
   - send: "show my basket"
-    expect: {matches: "(?i)\\b5\\s*x?\\b[^\\n]*buffalo trace", contains: ["Patr"], not_contains: ["Bacardi"]}
+    expect: {matches: "(?i)\\b5\\s*x?\\b[^\\n]*woodford reserve", contains: ["Patr"], not_contains: ["Bacardi"]}

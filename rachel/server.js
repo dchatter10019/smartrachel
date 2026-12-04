@@ -8249,6 +8249,20 @@ app.post('/chat', async (req, res) => {
         // Strip Slack bold markers that can cling to the edges ("750 ML*" showed in a reply).
         pickLines.push({ n: parseInt(pm[1]), name: pm[2].replace(/\*/g, '').trim(), size: (pm[3] || '').replace(/\*/g, '').trim(), price: parseFloat(pm[4]) });
       }
+      // A PASTED option line ("*Ruffino Prosecco* — 750 mL — $16.49") answering a list Rachel showed a reply or two earlier
+      // (her latest reply only talked about it: "it's option 5 from the list I just showed you") picks from that list.
+      // Dec 3 nightly (F-0351, slack-nov30-qty-zone-standin): the latest reply had no numbered list -> lines: 0 -> the model
+      // answered "Ruffino Prosecco is available for $16.49" and nothing was added. Only a short pasted line with a price.
+      if (!pickLines.length && /\$\s?\d/.test(message) && !/\?/.test(message) && message.split(/\s+/).length <= 14 && !state.orderStep && !state.proposalStep) {
+        const earlier = (lastRepliesBySession[sessionKey] || []).slice(-3, -1).reverse();
+        for (const txt of earlier) {
+          const found = [];
+          const re2 = new RegExp(reLine.source, 'gm');
+          let m2;
+          while ((m2 = re2.exec(String(txt || ''))) !== null) found.push({ n: parseInt(m2[1]), name: m2[2].replace(/\*/g, '').trim(), size: (m2[3] || '').replace(/\*/g, '').trim(), price: parseFloat(m2[4]) });
+          if (found.length >= 2) { pickLines.push(...found); console.log('[pick-list] pasted option line - using the numbered list from an earlier reply (' + found.length + ' options)'); break; }
+        }
+      }
       console.log('[pick-list] gate — lines:', pickLines.length, '| orderStep:', state.orderStep, '| proposalStep:', state.proposalStep, '| msg:', JSON.stringify(message).slice(0, 30));
       if (pickLines.length >= 2 && !state.orderStep && !state.proposalStep) {
         const msgClean = message.replace(/\*/g, '').trim();
