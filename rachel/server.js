@@ -262,6 +262,18 @@ async function geocodeAddress(text) {
 function basketKeyOf(items) {
   try { const a = typeof items === 'string' ? JSON.parse(items || '[]') : (items || []); return a.map(x => String(x.name || '').toLowerCase() + ':' + (x.qty || x.quantity)).sort().join('|'); } catch (e) { return ''; }
 }
+// The customer's last few messages before this one (newest last), notes stripped — so a reader can see a request a pick completes
+// ("adjust 1/3 of the white wines for rose" two emails before "go with Gérard Bertrand"; Dec 4, DC's email).
+function earlierCustomerMessages(sessionKey, current, n = 3) {
+  try {
+    const textOf = m => Array.isArray(m.content) ? m.content.filter(b => b.type === 'text').map(b => b.text).join('') : String(m.content || '');
+    const cur = String(current || '').trim();
+    return (sessions[sessionKey] || []).filter(m => m.role === 'user').map(textOf)
+      .map(t => t.replace(/<rachel_system_notes>[\s\S]*?<\/rachel_system_notes>/g, '').trim())
+      .filter(t => t && !/^__/.test(t) && t !== cur && !/^\[?tool_result/i.test(t)).slice(-n).map(t => t.slice(0, 800));
+  } catch (e) { return []; }
+}
+
 function recordTurn(sessionKey, userText, replyText, llmRan) {
   try {
     if (!replyText || /^__/.test(String(userText || ''))) return;
@@ -1752,6 +1764,31 @@ async function callRachel({ sessionKey, message, context, format, gbrainContext,
       console.log('[event-dpp] ' + nD + ' drinks per person asked — the package is rebuilt in code at that rate (guests ' + epD.guests + ', budget ' + (epD.budget || '?') + ')');
     }
   } catch (e) { console.log('[event-dpp] not used (' + e.message + ')'); }
+  // "Do you have cheaper rosé?" = a SEARCH of that kind, decided in code, the model narrates (Dec 4, DC's email, 10012: the ask was
+  // routed recommend 0.92, the model called no tool and wrote "the Gérard Bertrand at $20.89 is already the cheapest still rosé" —
+  // Dark Horse $10.77 and La Vieille Ferme $10.99 were carried). The kind is read from the words after the cheaper word, else the
+  // message; with a cart line of that kind the search is under that line's price; product_query lists the cheapest first.
+  try {
+    const stC = getState(sessionKey), msgC = String(message || '');
+    const CHEAP = /\b(?:cheaper|cheapest|less expensive|more affordable|lower[- ]priced|less pricey|inexpensive|budget[- ]friendly)\b/i;
+    if (!scriptedToolCall && CHEAP.test(msgC) && stC.step === 'ready' && stC.zip && !stC.orderStep && !stC.proposalStep && msgC.length < 600) {
+      const DTc = require('./drink-type.js');
+      const after = (msgC.match(/\b(?:cheaper|cheapest|less expensive|more affordable|lower[- ]priced|less pricey|inexpensive|budget[- ]friendly)\s+(?:options?\s+(?:for|of)\s+|kind of\s+|type of\s+)?(?:the\s+|a\s+|an\s+)?([a-zà-ÿ' -]{3,40})/i) || [])[1] || '';
+      let kind = DTc.typeOf({ name: after }) || DTc.typeOf({ name: (msgC.match(/\b(?:ros[eé]|red|white|sparkling|champagne|prosecco|tequila|vodka|gin|rum|bourbon|whiske?y|scotch|mezcal|cognac|brandy)\b/i) || [])[0] || '' });
+      if (kind && !/^(?:aperitif|fortified)$/.test(kind)) {
+        let cart = []; try { cart = JSON.parse(stC.lastLineItems || '[]') || []; } catch (e) {}
+        const ofKind = cart.filter(li => DTc.typeOf(li) === kind && parseFloat(li.price) > 0);
+        const term = DTc.searchTerm(kind) || kind;
+        const isSpirit = /^spirit:/.test(kind);
+        const q = { name: term, label: 'cheapest ' + term, category: isSpirit ? 'spirits' : 'wine', limit: 6 };
+        const inp = { intent: 'product_query', zip: stC.zip, email: email || '', queries: [q] };
+        let ref = null;
+        if (ofKind.length) { ref = ofKind.reduce((a, li) => (parseFloat(li.price) < parseFloat(a.price) ? li : a)); inp.max_price = Math.round((parseFloat(ref.price) - 0.01) * 100) / 100; }
+        scriptedToolCall = { name: 'ShoppingAgent', input: inp, narrate: true };
+        console.log('[cheaper] "' + msgC.slice(0, 60).replace(/\n/g, ' ') + '" -> a search for ' + term + ' in code, cheapest first' + (ref ? ', under the cart\'s ' + ref.name + ' ($' + Number(ref.price).toFixed(2) + ')' : ' (no cart line of that kind)'));
+      }
+    }
+  } catch (e) { console.log('[cheaper] not used (' + e.message + ')'); }
   events.note({ handled_by: scriptedToolCall ? (scriptedToolCall.narrate ? 'code+llm' : 'code') : 'llm' });   // event log: who wrote this turn's reply
   const messages = sessions[sessionKey] || [];
   let channelNote = getChannelNote(format);
@@ -2670,9 +2707,12 @@ app.post('/chat', async (req, res) => {
     const stR = getState(sessionKey);
     let b = []; try { b = JSON.parse(stR.lastLineItems || '[]'); } catch (e) {}
     let sh = []; try { if (stR.lastShownAt && Date.now() - stR.lastShownAt < 6 * 3600000) sh = JSON.parse(stR.lastShownProducts || '[]'); } catch (e) {}
-    return { basket: b, shown: sh, lastReply: String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || ''), offer: stR.pendingAddOffer || null, qa: !!isQA };
+    return { basket: b, shown: sh, lastReply: String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || ''), offer: stR.pendingAddOffer || null, qa: !!isQA, earlier: earlierCustomerMessages(sessionKey, message) };
   };
   if (!/^__/.test(String(message || ''))) { try { ER.read(message, erCtx()).catch(() => null); } catch (e) {} }
+  // A per-bottle limit the model read from a product's price the customer mentioned (before the Dec 4 guard) is dropped: it would cap
+  // every later wine search ("I see you have Dark Horse at $10.77 and La Vieille Ferme at $10.99" -> wine $10.77-$10.99, DC's email).
+  try { const stBX = getState(sessionKey); if (stBX.bottlePrice && stBX.bottlePrice.via === 'model' && !FR.bottleShape(stBX.bottlePrice, stBX.bottlePrice.said)) { console.log('[bottle-price] saved limit $' + stBX.bottlePrice.max + ' dropped — read from a product\'s price, not a limit: ' + JSON.stringify(stBX.bottlePrice.said)); delete stBX.bottlePrice; saveFlowState(); } } catch (e) {}
   try {
     let bp = require('./bottle-price.js').read(message, { context: String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || '') });
     if (!/^__/.test(String(message || '')) && /\$\s?\d|\b(?:bucks|dollars|usd)\b/i.test(String(message || ''))) {
@@ -4834,7 +4874,7 @@ app.post('/chat', async (req, res) => {
       const ctxR = erCtx();
       const rd = ctxR.basket.length ? await ER.read(message, ctxR).catch(() => null) : null;
       if (rd) { try { rd.onHandModel = (((await FR.factsFor(message, { qa: isQA }).catch(() => null)) || {}).on_hand) || null; } catch (e) {} }
-      const v = rd ? ER.validate(rd, ctxR.basket, message, { lastReply: ctxR.lastReply, heldReplace: state.heldReplace }) : null;
+      const v = rd ? ER.validate(rd, ctxR.basket, message, { lastReply: ctxR.lastReply, heldReplace: state.heldReplace, earlier: ctxR.earlier }) : null;
       // a line kept to be replaced lives for the NEXT message only (F-0344)
       if (state.heldReplace && !(rd && rd.heldReplace)) console.log('[edit-reader] held line ' + state.heldReplace.name + ' released (one message only)');
       state.heldReplace = rd && rd.heldReplace ? Object.assign({}, rd.heldReplace, { at: Date.now() }) : null;

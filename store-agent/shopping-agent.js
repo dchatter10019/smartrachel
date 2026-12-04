@@ -560,7 +560,7 @@ async function executeTool(name, input) {
       // (still = not sparkling) is applied below as a wine-kind filter; cheap / cheapest is the price order below.
       const askedText = String(q.name || q.term || q.label || '');
       const notSparkling = /\b(?:still|non[- ]?sparkling|not sparkling|no(?:t)? bubbles|table wine)\b/i.test(askedText + ' ' + String(q.label || ''));
-      const cheapAsk = /\b(?:cheap(?:er|est)?|inexpensive|affordable|budget|least expensive|lowest price|value)\b/i.test(askedText + ' ' + String(q.label || ''));
+      const cheapAsk = !!input._cheaperThan || /\b(?:cheap(?:er|est)?|inexpensive|affordable|budget|least expensive|lowest price|value)\b/i.test(askedText + ' ' + String(q.label || ''));
       let searchName = askedText.replace(/\b(?:still|non[- ]?sparkling|not sparkling|table|cheap(?:er|est)?|inexpensive|affordable|least expensive|lowest priced?|budget|decent|good|nice|value)\b/gi, ' ').replace(/\s+/g, ' ').trim() || askedText;
       if (searchName !== askedText) console.log('[product_query] describing words left out of the search: ' + JSON.stringify(askedText) + ' -> ' + JSON.stringify(searchName));
       const fallbacks = q.fallback_terms || [];

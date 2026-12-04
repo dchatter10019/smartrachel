@@ -281,7 +281,7 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
             const { spiritType: stC } = require('./spirit-type.js');
             const { varietalOf: vC } = (() => { try { return require('/home/ubuntu/store-agent/alternatives.js'); } catch (e) { return { varietalOf: () => '' }; } })();
             const typeOfC = t => stC(String(t || '')) || vC(String(t || '')) || '';
-            const asked = [].concat((saInput.queries || []).map(q => q && (q.name || q.term || q.label)), saInput.occasion, (saInput.originals || []).map(o => o && o.name), customerMessage).map(typeOfC).filter(Boolean);
+            const asked = [].concat((saInput.queries || []).map(q => q && (q.name || q.term || q.label)), saInput.category, saInput.occasion, (saInput.originals || []).map(o => o && o.name), customerMessage).map(typeOfC).filter(Boolean);
             const tC = asked[0] || '';
             const lines = tC ? basketNow.filter(li => typeOfC(li.name) === tC && parseFloat(li.price) > 0) : [];
             if (lines.length) {
@@ -289,7 +289,7 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
               const isSpirit = !!stC(ref.name);
               ['occasion', 'originals', 'budget_per_bottle', 'min_price'].forEach(k => delete saInput[k]);
               saInput.intent = 'product_query';
-              saInput.queries = [{ name: tC, category: isSpirit ? 'spirits' : 'wine', limit: 6 }];
+              saInput.queries = [{ name: tC, label: 'cheapest ' + tC, category: isSpirit ? 'spirits' : 'wine', limit: 6 }];   // label: the cheapest first (Dec 4)
               saInput.max_price = Math.round((parseFloat(ref.price) - 0.01) * 100) / 100;
               saInput._cheaperThan = ref.name;
               console.log('[cheaper] "' + String(customerMessage).slice(0, 60) + '" -> ' + tC + ' under the basket\'s ' + ref.name + ' ($' + Number(ref.price).toFixed(2) + ') — product_query, max $' + saInput.max_price);

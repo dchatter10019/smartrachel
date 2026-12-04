@@ -1624,6 +1624,24 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   (10020) are no longer carried (scenarios 114 / search-abbr-rombauer fail on production too); "Wölffer Estate Wine 750 ML $4.39"
   (10012) looks mispriced.
 
+- Dec 4 email, later (DC, same Foodie For All thread: "it could not swap out the quantities, it added more quantity.. also it could
+  not find cheaper rose when I asked it to"), every /chat channel. (1) PART SWAP: "adjust 1/3 of the white wines for rose" ->
+  options -> "go with Gérard Bertrand" ADDED 7 and kept 21 white — the edit reader saw only Rachel's last question. It now gets
+  the customer's last 3 messages (server.js earlierCustomerMessages -> erCtx.earlier); its prompt: a part-move with nothing chosen
+  yet changes nothing; the pick that completes it adds the product AND lowers the lines it comes out of; validate() lets a set_qty
+  with no count in the message through only then (earlier message has a fraction / half / "N of the", the line goes down, the
+  drop <= the count added; [edit-reader] set_qty ... the part an earlier message moves). (2) CHEAPER: "Do you have cheaper Rose"
+  (routed recommend) got no search and "Gérard Bertrand is already the cheapest" — server.js [cheaper] now decides the search in
+  code (scriptedToolCall product_query of the kind named after the cheaper word, under the cheapest cart line of that kind,
+  label "cheapest ...", narrate); rachel.js [cheaper] keeps the "cheapest" label and reads saInput.category; shopping-agent
+  treats _cheaperThan as a cheapest ask. (3) search-match.js FILLERW: still / dry / table / crisp / cheap... are never producer
+  words — "still rose wine" made Rachel's [not-found] drop 6 still rosés. (4) A FRACTION is never a date: event-date.js
+  normalizeEventDate removes "N/M of|the|rd..." — "1/3 of the white wines" printed January 3, 2027 on three PDFs (the thread's
+  prefill replaces it on the next email). (5) fact-reader: a product's price the customer mentions ("I see you have Dark Horse
+  at $10.77") is not a bottle limit (prompt + bottleShape LIMIT_WORDS); a saved model-read limit that fails the rule is dropped
+  at the next turn ([bottle-price] saved limit ... dropped). Scenario 231, qa/unit/dec4-email-rose.test.js. Catalog: "Wölffer
+  Estate Wine - 750 ML" $4.39 (10012) is filed as rosé and sorts first in a cheapest-rosé list — looks mispriced (data).
+
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days
   so PDFs sent before Oct 15 still open (ask DC first; nginx).

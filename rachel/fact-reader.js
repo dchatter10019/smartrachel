@@ -22,7 +22,7 @@ const MODEL = process.env.RACHEL_FACT_MODEL || 'claude-sonnet-4-6';
 function system(today) {
   return `You read ONE message a customer sent to a beverage-ordering assistant and report the facts the message STATES. Omit every key the message does not state. Never guess, never infer from general knowledge, never fill in defaults.
 Keys:
-"bottle_price": {"category":"wine"|"spirits","max":number,"min":number} — a price limit or target PER BOTTLE ("the wines should not be more than $15" -> {"category":"wine","max":15,"min":0}; "around $20 a bottle" -> {"max":20,"min":12}; "keep the vodka under $30" -> {"category":"spirits","max":30,"min":0}). NOT a total budget, NOT per person, NOT per case.
+"bottle_price": {"category":"wine"|"spirits","max":number,"min":number} — a price limit or target PER BOTTLE ("the wines should not be more than $15" -> {"category":"wine","max":15,"min":0}; "around $20 a bottle" -> {"max":20,"min":12}; "keep the vodka under $30" -> {"category":"spirits","max":30,"min":0}). NOT a total budget, NOT per person, NOT per case. NOT a product's own price the customer mentions ("I see you have Dark Horse at $10.77 and La Vieille Ferme at $10.99", "the Kim Crawford is $18") — only a LIMIT / target they set (under, up to, no more than, around, max, budget per bottle).
 "event_date": "Month D, YYYY" — the date of the event or of the delivery the customer states ("delivery date is Thursday, November 19th"). A date with no year = the next one on or after TODAY. Never an email's sent date (lines like "Date: ..." or "On ... wrote:").
 "client": string — the client / company the order or proposal is FOR, only when the message names it as such ("the client is Acme", "this is for Goldman", "bill it to KPMG"). Never the sender's own name or signature.
 "delivery_address": string — a street address to deliver to, as written (street, city, state, zip if given).
@@ -128,6 +128,7 @@ function feesShape(f) {
 // A line that only carries a product's own price — a pasted basket / option line ("3x KJ Chardonnay — $15.74 ea = $47.22",
 // "Gaffel Kölsch — 4x 16 OZ — $18.99"). Its price is never a per-bottle limit.
 const PRICED_LINE = /\$\s?\d[\d,]*(?:\.\d+)?\s*(?:ea|each|\/(?:bottle|btl|case|pack))\b|=\s*\$\s?\d|^\s*[•*\-]?\s*\d+\s*x\s|\s[—–-]\s*\$\s?\d[\d,]*(?:\.\d+)?\s*\**\s*$/i;
+const LIMIT_WORDS = /\b(?:under|below|up to|no more than|not more than|not (?:go |be )?(?:over|above|more|exceed)|shouldn'?t (?:be|cost|go)|should not|max(?:imum)?|at most|around|about|roughly|approximately|within|budget|limit|cap|less than|cheaper than|range|between|per bottle|a bottle|each bottle|average|avg|target|no higher|or less|tops)\b/i;
 function bottleShape(b, said) {
   if (!b || typeof b !== 'object' || !(+b.max > 0)) return null;
   // Nov 21 (DC, Slack): a brief pasting "3x Le Grand Courtage ... — $23.09 ea" was read as "wine up to $23.09 a bottle" and
@@ -137,6 +138,9 @@ function bottleShape(b, said) {
     const lines = String(said).split(/\n/), rest = lines.filter(l => !PRICED_LINE.test(l)).join('\n');
     if (lines.some(l => PRICED_LINE.test(l) && hasV(l)) && !hasV(rest)) { console.log('[fact-reader] bottle_price $' + v + ' NOT used — it is a pasted line\'s own price'); return null; }
   }
+  // Dec 4 (DC's email, 10012): "I see you have Dark Horse at $10.77 and La Vieille Ferme at $10.99" was kept as "wine $10.77-$10.99
+  // a bottle" for the conversation — those are products' prices. A limit has a limit word; prices named "X at $N" with none are not one.
+  if (said && !LIMIT_WORDS.test(String(said)) && /\b(?:at|for|is|are|costs?|priced at)\s+\$\s?\d/i.test(String(said))) { console.log('[fact-reader] bottle_price $' + b.max + ' NOT used — a product\'s price the customer mentioned, no limit word'); return null; }
   return { category: b.category === 'spirits' ? 'spirits' : 'wine', max: +b.max, min: +b.min > 0 && +b.min < +b.max ? +b.min : 0, said: String(said || '').replace(/\s+/g, ' ').slice(0, 100), via: 'model' };
 }
 

@@ -1,0 +1,35 @@
+name: part-swap-cheaper-rose
+# Dec 4 (DC's "Request for a Quote" email, Foodie For All, 192 Mercer St 10012). (1) "adjust 1/3 of the white wines for rose" ->
+# options -> "go with Gérard Bertrand" ADDED 7 rosé and kept all 21 white (the edit reader saw only Rachel's last question; now it
+# sees the customer's earlier messages and the lines the pick comes out of go down). (2) "Do you have cheaper Rose" -> no search,
+# "the Gérard Bertrand is already the cheapest" (Dark Horse $10.77 carried) — now a cheaper ask is searched in code ([cheaper]).
+# (3) "I see you have Dark Horse at $10.77 ..." became a $10.99 wine limit for the conversation — prices named are not a limit.
+# (4) "1/3 of" printed January 3, 2027 on the PDF — a fraction is never a date (qa/unit/dec4-email-rose.test.js).
+tags: [search, edit]
+format: plain
+turns:
+  - send: reset
+  - send: "hi"
+    expect: {matches: "(?i)21"}
+  - send: "yes"
+  - send: "192 Mercer Street Floor 6, New York, NY 10012"
+    expect: {matches: "(?i)delivering to"}
+  - send: "I need 12 bottles of Dark Horse Sauvignon Blanc 750ml and 9 bottles of Casal Garcia Vinho Verde 750ml"
+    expect: {matches: "(?i)dark horse"}
+  - send: "adjust 1/3 of the white wines for rose. what still rose wines do you have?"
+    expect:
+      matches: "(?i)ros[eé]"
+      not_matches: "(?i)only (?:carries|has|have) sparkling|aren'?t (?:currently )?available|not (?:currently )?available|no still"
+      log_not_contains: ["[not-found]"]
+  - send: "go with Gérard Bertrand"
+    expect:
+      matches: "(?i)g[eé]rard bertrand"
+      not_matches: "(?i)12x dark horse sauvignon|9x casal garcia|how many bottles"
+      log_contains: ["the part an earlier message moves"]
+  - send: "do you have cheaper rose?"
+    expect:
+      log_contains: ["[cheaper]"]
+      matches: "(?i)dark horse ros[eé]|la vieille ferme|pinot project|bogle|josh cellars ros"
+  - send: "I see you have Dark Horse Rose at $10.77"
+    expect:
+      log_not_contains: ["[bottle-price] wine $10.77"]

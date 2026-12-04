@@ -9,7 +9,7 @@ const GENERICW = /^(the|and|of|de|du|la|le|wine|wines|red|white|rose|rosé|spark
 
 // Filler and other-language type words aren't producer words either (Oct 7 nightly, F-0022: "Conundrum White 750 ML too"
 // dropped Conundrum White for lacking "too"; "vino tinto" dropped every red wine; "Modelo can" dropped every Modelo).
-const FILLERW = /^(too|also|please|pls|thanks|more|another|extra|additional|few|couple|bottled|can|cans|canned|btl|btls|keg|kegs|vino|vinos|tinto|tintos|blanca|rosado|espumoso|cerveza|cervezas|french|italian|spanish|american|californian)$/i;
+const FILLERW = /^(too|also|please|pls|thanks|more|another|extra|additional|few|couple|bottled|can|cans|canned|btl|btls|keg|kegs|vino|vinos|tinto|tintos|blanca|rosado|espumoso|cerveza|cervezas|french|italian|spanish|american|californian|still|dry|table|crisp|refreshing|decent|cheap|cheaper|cheapest|inexpensive|affordable|budget|nonsparkling)$/i;   // describing words are never a producer (Dec 4: "still rose wine" -> every rosé "not carried")
 
 const normW = x => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9' ]+/g, ' ');
 

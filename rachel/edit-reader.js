@@ -31,6 +31,8 @@ You get: Rachel's last message, the basket as numbered lines (L1, L2, ...), and 
 - replace {line, product, qty?}: swap a basket line for a shown product. qty only when the customer states a new count; otherwise omit it (the line keeps its quantity).
 - add {product, qty}: add a shown product as a NEW line (qty = the count the customer states; 0 if they state none).
 A REVISED LIST of drink types + counts — typed, or in an email the sender forwards asking to apply it ("please revise as follows: White – Pinot Grigio or Sauvignon Blanc 8 / Red – Pinot Noir 6 / Prosecco 5", "new numbers: Prosecco 15 bottles") — is set_qty on the basket line of each type (its grape / style / colour, e.g. "Red – Pinot Noir" = the Pinot Noir line). "A or B" with a basket line that is A or B = that line, kept (set_qty; never replace it with the other). A type with no basket line is "search" in also; a line the revised list leaves out is unchanged unless the customer says to remove it.
+A request to move PART of some lines to something not chosen yet ("adjust 1/3 of the white wines for rose", "swap half the beer for seltzer" with no product picked) changes NOTHING yet: ops [] and "search" in also — the lines go down only when the customer picks the product.
+A PICK that completes an earlier request to move PART of some lines to something else ("adjust 1/3 of the white wines for rose", "swap half the beer for seltzer", "replace 6 of the reds with a Pinot Noir") does that whole change: add the pick at the count, AND set_qty the lines it comes out of so their total goes down by the same count (spread over them in proportion, whole bottles; e.g. 11 + 10 white, 7 rosé -> 7 + 7 white). Never only the add.
 A "yes" / "do that" / "sounds good" to a change Rachel offered in her last message = that change (e.g. Rachel: "Want me to swap the Cloudy Bay out for the Nicolas Idiart Sancerre?" + customer: "yes" -> replace {line: <Cloudy Bay's line>, product: <the Sancerre's P number>}). Rachel offering to swap X for Y means X is the basket line and Y is the new product.
 Never invent a line or product number. A product that is not in the P list cannot be added or swapped in: put "search" in also instead. A price limit per bottle ("wines under $15") is not an op: put "other" in also.
 regenerate_proposal = true when the customer asks for a new/updated/regenerated proposal, PDF or quote, or says yes to Rachel's offer that included regenerating it.
@@ -79,8 +81,8 @@ function shownFor(shown, lastReply, offer) {
   return list.filter(p => { const k = nz(p.name); if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 25);
 }
 
-function prompt(message, basket, lastReply, shown) {
-  return 'Rachel\'s last message:\n"""\n' + String(lastReply || '(none)').slice(-2500) + '\n"""\n\nBasket:\n'
+function prompt(message, basket, lastReply, shown, earlier) {
+  return (earlier && earlier.length ? 'The customer\'s earlier messages (oldest first; context only — report the changes of the CUSTOMER MESSAGE below):\n' + earlier.map(t => '- """' + t + '"""').join('\n') + '\n\n' : '') + 'Rachel\'s last message:\n"""\n' + String(lastReply || '(none)').slice(-2500) + '\n"""\n\nBasket:\n'
     + basket.map((li, i) => 'L' + (i + 1) + ': ' + (li.qty || li.quantity || 1) + 'x ' + String(li.name || li.label || '') + ' — ' + money(li.price) + ' ea').join('\n')
     + '\n\nProducts Rachel just showed or offered:\n' + (shown.length ? shown.map((p, i) => 'P' + (i + 1) + ': ' + p.name + (p.price ? ' — ' + money(p.price) : '')).join('\n') : '(none)')
     + '\n\nCustomer message:\n"""\n' + String(message).slice(0, 1500) + '\n"""';
@@ -113,7 +115,7 @@ async function callModel(user, opts) {
 function read(message, ctx = {}) {
   if (!wants(message, ctx)) return Promise.resolve(null);
   const basket = ctx.basket || [], shown = shownFor(ctx.shown, ctx.lastReply, ctx.offer);
-  const user = prompt(message, basket, ctx.lastReply, shown);
+  const user = prompt(message, basket, ctx.lastReply, shown, ctx.earlier);
   const now = Date.now();
   for (const [k, v] of memo) if (now - v.at > 10 * 60000) memo.delete(k);
   if (!memo.has(user)) {
@@ -244,7 +246,17 @@ function validate(reading, basket, message, ctx) {
     // A revised list repeats lines that keep their count ("Red – Pinot Noir 6" on a 6x line): no change, not "6 -> 6" (Nov 16).
     // A new count the customer never stated is not applied (Nov 27 nightly, cart-cleared-idle: "need a kim crawford" with 2 in the
     // cart was read as set_qty 3 — the options list never showed and the pick "2" got "How many bottles?").
-    if (kind === 'set_qty' && message && !/\d/.test(message) && !/\b(?:another|more|extra|less|fewer|double|twice|half|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozen|twenty|thirty|forty|fifty)\b/i.test(message)) {
+    // ...except the lines a pick comes OUT of when an earlier message asked to move part of them ("adjust 1/3 of the white wines
+    // for rose" -> "go with Gérard Bertrand": 7 rosé in, 11 + 10 white -> 7 + 7; Dec 4, DC's email added the 7 and kept 21 white).
+    // Allowed only when the line goes DOWN, the same reading adds / swaps in a counted product, and the lines' total drop is no
+    // more than that count.
+    const partMove = ((ctx && ctx.earlier) || []).some(t => /\b\d\s*\/\s*\d\b|\b(?:half|a third|one third|a quarter)\b|\b\d{1,3}\s+of\s+(?:the|our|my|those|these)\b/i.test(String(t)));
+    const addIn = (reading.ops || []).filter(x => (x.op === 'add' || x.op === 'replace') && (+x.qty > 0)).reduce((a, x) => a + (+x.qty), 0);
+    const dropAll = (reading.ops || []).filter(x => x.op === 'set_qty' && basket[(x.line || 0) - 1]).reduce((a, x) => a + Math.max(0, (Number(basket[x.line - 1].qty || basket[x.line - 1].quantity) || 1) - (+x.qty || 0)), 0);
+    const curQ = index >= 0 && basket[index] ? (Number(basket[index].qty || basket[index].quantity) || 1) : 0;
+    if (kind === 'set_qty' && partMove && addIn > 0 && qty < curQ && dropAll <= addIn) {
+      console.log('[edit-reader] set_qty L' + o.line + ' ' + curQ + ' -> ' + qty + ' with no count in the message - the part an earlier message moves to the ' + addIn + ' added (' + dropAll + ' out in all)');
+    } else if (kind === 'set_qty' && message && !/\d/.test(message) && !/\b(?:another|more|extra|less|fewer|double|twice|half|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozen|twenty|thirty|forty|fifty)\b/i.test(message)) {
       console.log('[edit-reader] set_qty L' + o.line + ' to ' + qty + ' NOT applied - no count in the message'); continue;
     }
     // The answer to "How many X would you like?" is X's total, never added to the 1 put in while asking (Nov 30, DC on Slack:

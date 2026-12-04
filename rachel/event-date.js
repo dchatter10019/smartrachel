@@ -27,7 +27,10 @@ function build(mi, day, year, now) {
 
 // -> { text, changed, moved, why }   text = what the PDF prints.
 function normalizeEventDate(raw, now = new Date()) {
-  const s = String(raw || '').replace(/\s+/g, ' ').trim();
+  // A FRACTION is never a date: "adjust 1/3 of the white wines for rose" printed January 3, 2027 on three PDFs (Dec 4, DC's email,
+  // Foodie For All — the event is December 9). "N/M of|rd|th|nds|the ..." and "half / a third" wording are removed first.
+  const s = String(raw || '').replace(/\b\d{1,2}\s*\/\s*\d{1,2}(?:\s*(?:st|nd|rd|th|rds|ths|nds))?\s+(?:of|the|from|for|in|to|more|less|fewer)\b/gi, ' ')
+    .replace(/\b\d{1,2}\s*\/\s*\d{1,2}\s*(?:rd|th|rds|ths|nds)\b/gi, ' ').replace(/\s+/g, ' ').trim();
   if (!s) return { text: '', changed: false };
   let m = s.match(new RegExp('\\b' + WD_RE + MON_RE + '\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b', 'i'));
   let r = m && build(monthIndex(m[1]), +m[2], m[3] ? +m[3] : null, now);
