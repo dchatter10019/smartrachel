@@ -1,0 +1,25 @@
+name: email-rose-still-cheapest
+# Dec 4 (DC's "Request for a Quote" email, Foodie For All, 192 Mercer St 10012): "adjust 1/3 of the white wines for rose" ->
+# Moët / Moët / Ruinart only; "For rose, we need wines not sparkling. And find the cheapest rose possible" -> "the store only
+# carries sparkling rosé (Champagne)". The catalog had VieVité, Wölffer, Miraval, Gérard Bertrand, Hampton Water, Dark Horse...
+# product_query kept the 3 DEAREST of 12 rows (all Champagne), and "still" was searched as a word (Smartwater). Now: describing
+# words are not searched, a still wine-kind ask leaves sparkling out, a general ask shows 6 over the price range (750 mL),
+# cheapest first; "cheapest" = the cheapest 6. Plain = email / WhatsApp / rachel_chat (rule 8).
+tags: [search]
+format: plain
+turns:
+  - send: reset
+  - send: "hi"
+    expect: {matches: "(?i)21"}
+  - send: "yes"
+  - send: "192 Mercer Street Floor 6, New York, NY 10012"
+    expect: {matches: "(?i)delivering to"}
+  - send: "what rose wines do you have?"
+    expect:
+      matches: "(?i)ros[eé]"
+      not_matches: "(?i)only (?:carries|has|have) sparkling|no still|isn'?t available|not available"
+      log_contains: ["[product_query] general ask"]
+  - send: "we need wines not sparkling, find the cheapest rose possible"
+    expect:
+      not_matches: "(?i)only (?:carries|has|have) sparkling|no still|Mo[eë]t|Ruinart|alert our team"
+      matches: "(?i)ros[eé]"

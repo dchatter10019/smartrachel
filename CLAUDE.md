@@ -1610,6 +1610,20 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
   regex (the "&" = two names) -> the LLM swapped a line about half the runs; now the fact reader's ONE add keeps it on add-item
   ([add-item] the model read ONE product ... not deferred; FR.gap add_item_count).
 
+- General product searches show the store's range (Dec 4, DC's "Request for a Quote" email, Foodie For All, 192 Mercer St 10012:
+  "adjust 1/3 of the white wines for rose" -> Moët / Moët / Ruinart; "we need wines not sparkling ... the cheapest rose" -> "the
+  store only carries sparkling rosé" while VieVité, Wölffer, Miraval, Gérard Bertrand, Hampton Water, Dark Horse were carried).
+  store-agent product_query sorted DEAREST first and kept 3 of 12 rows, and "still" was searched as a word (Smartwater) and became
+  a producer word. Now: describing words (still, non-sparkling, table, cheap/cheapest, affordable, budget, decent...) are left out
+  of the search ([product_query] describing words left out); a kind / type ask reads 40 rows; a GENERAL ask (no producer, or only
+  kind / type words: "rose", "tequila", "IPA") shows up to 6 spread over the price range, cheapest first — 750 mL only when no
+  size is asked and 3+ are carried — and "cheapest" = the cheapest 6 ([product_query] general ask ...); a red / white / rosé ask
+  with no sparkling word leaves sparkling (and non-wine rows like Ketel One Grapefruit & Rose) out ([product_query] ... is a rose
+  wine ask — left out ...). Named products keep their relevance order. drink-type.js: Luc Belaire = sparkling. Every chat channel
+  + the connector's rachel_search (product_query). Scenario 230. Catalog drift seen: Rombauer Chardonnay (10019) and The Prisoner
+  (10020) are no longer carried (scenarios 114 / search-abbr-rombauer fail on production too); "Wölffer Estate Wine 750 ML $4.39"
+  (10012) looks mispriced.
+
 ## Open items
 - After Nov 14, 2026: remove /proposals/ from the http://3.138.180.46 nginx sites (rachel, bevvi-support) — kept 30 days
   so PDFs sent before Oct 15 still open (ask DC first; nginx).

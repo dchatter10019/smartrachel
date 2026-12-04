@@ -555,12 +555,21 @@ async function executeTool(name, input) {
       const priceRange = (qMin || qMax) ? { min: qMin, max: qMax || 999999 } : { min: 0, max: 999999 };
       if (qMin || qMax) console.log('[product_query] ' + JSON.stringify(q.name || q.term || q.label || '') + ' price range $' + qMin + ' - ' + (qMax ? '$' + qMax : 'any'));
       // Support both {name} and {term/label} formats
-      const searchName = q.name || q.term || q.label || '';
+      // Describing words are not product words (Dec 4, DC's Foodie For All email, 10012): "still rose wine 750 mL" searched
+      // "still" -> Smartwater / Liquid Death, and "still" became a producer word every rosé lacked. The kind they ask for
+      // (still = not sparkling) is applied below as a wine-kind filter; cheap / cheapest is the price order below.
+      const askedText = String(q.name || q.term || q.label || '');
+      const notSparkling = /\b(?:still|non[- ]?sparkling|not sparkling|no(?:t)? bubbles|table wine)\b/i.test(askedText + ' ' + String(q.label || ''));
+      const cheapAsk = /\b(?:cheap(?:er|est)?|inexpensive|affordable|budget|least expensive|lowest price|value)\b/i.test(askedText + ' ' + String(q.label || ''));
+      let searchName = askedText.replace(/\b(?:still|non[- ]?sparkling|not sparkling|table|cheap(?:er|est)?|inexpensive|affordable|least expensive|lowest priced?|budget|decent|good|nice|value)\b/gi, ' ').replace(/\s+/g, ' ').trim() || askedText;
+      if (searchName !== askedText) console.log('[product_query] describing words left out of the search: ' + JSON.stringify(askedText) + ' -> ' + JSON.stringify(searchName));
       const fallbacks = q.fallback_terms || [];
       // Fetch at least 12 rows: Bevvi lists a brand's specialty bottles first, so with limit 3
       // "Don Julio Tequila 750 mL" (zip 33409, Sep 29) returned Primavera / Rosado / Alma Miel and
       // never the Blanco or Reposado the customer meant ("regular Don Julio blanco").
-      let raw = await searchWithFallbacks(loc.kitchen, loc.client, searchName, Math.max(q.limit || 5, 12), priceRange.min || undefined, qMax || undefined);
+      // A kind / type ask ("rose wine", "tequila", "IPA") reads 40 rows so the price spread below is the store's, not 12 rows'.
+      const kindAsk = (() => { try { return require(RACHEL_DIR + '/drink-type.js').typeOf({ name: searchName }) !== ''; } catch (e) { return false; } })();
+      let raw = await searchWithFallbacks(loc.kitchen, loc.client, searchName, Math.max(q.limit || 5, kindAsk ? 40 : 12), priceRange.min || undefined, qMax || undefined);
       const mainRaw = raw;
       if (!raw.length && (qMin || qMax)) console.log('[product_query] ' + JSON.stringify(searchName) + ' — nothing in the price range');
       // Try fallback terms if main search fails
@@ -678,6 +687,43 @@ async function executeTool(name, input) {
           console.log('[product_query] ' + JSON.stringify(searchName) + ' is a generic beer ask with few rows — added ' + (atPack.length ? atPack : more).length + ' beer(s) from the store\'s "beer" rows' + (packAsk ? ' (' + packAsk + '+ packs)' : ''));
         }
       }
+      // WINE KIND (drink-type.js): "rose wine" / "red wine" / "white wine" with no sparkling word = still wines of that kind when
+      // the store has any (Dec 4: "rose wine" came back Moët / Moët / Ruinart and Rachel said the store had only sparkling rosé
+      // — VieVité, Wölffer, Miraval, Gérard Bertrand, Hampton Water were in the same 12 rows). A sparkling ask keeps sparkling.
+      // General = no producer named: no key words, or only kind / type words ("rose", "tequila").
+      const DTg = require(RACHEL_DIR + '/drink-type.js');
+      const generalAsk = !(rm.key && rm.key.length) || rm.key.every(w => DTg.typeOf({ name: w }) !== '');
+      try {
+        const DTk = DTg;
+        const kind = DTk.typeOf({ name: searchName });
+        const wantsBubbles = /\b(?:sparkling|champagne|prosecco|cava|brut|bubbl\w*|cremant|spumante)\b/i.test(askedText);
+        if (['rose', 'red', 'white'].includes(kind) && !wantsBubbles && generalAsk && rm.products.length) {
+          const same = rm.products.filter(p => DTk.typeOf(p) === kind && !/liquor|spirit|beer|seltzer|mixer/i.test(String(p.category || ''))), other = rm.products.filter(p => same.indexOf(p) < 0);
+          if (same.length && other.length) { console.log('[product_query] ' + JSON.stringify(askedText) + ' is ' + (notSparkling ? 'a still ' : 'a ') + kind + ' wine ask — left out ' + other.length + ' of another kind: ' + other.slice(0, 5).map(p => p.name + ' (' + (DTk.typeOf(p) || '?') + ')').join(' | ')); rm.products = same; }
+        }
+      } catch (e) { console.log('[product_query] wine kind check error: ' + e.message); }
+      // A GENERAL ask (no producer named: "rose wine", "IPA", "tequila") shows a SPREAD of the price range, cheapest first, up
+      // to 6 — not the 3 dearest (Dec 4: the 3 dearest rosés were all Champagne; "cheapest first" was then written over
+      // $24.19 / $20.89 / $28.59 and the $20.88 Hampton Water never shown). Named products keep their relevance order.
+      let generalSpread = false;
+      if (generalAsk && rm.products.length > 1) {
+        const pr = p => parseFloat(p.salePrice || p.price) || 0;
+        // 750 mL by default for wine / spirits when no size is asked (DC, Dec 1) — the spread is taken from the 750s when 3+ exist.
+        const sizeAsked = /\b\d+(?:\.\d+)?\s*(?:ml|l|lt|liters?|litres?|oz)\b|\b(?:magnum|half bottle|split|mini|nip|handle|fifth|pack|case|can|cans)\b/i.test(askedText);
+        const is750r = p => /\b750\s*ml\b/i.test(String(p.name || '') + ' ' + String(p.sizeStr || '') + ' ' + String(p.size || '') + ' ' + String(p.units || '')) || (Number(p.size) === 750 && /^ml$/i.test(String(p.units || '')));
+        const wsRow = p => !/beer|seltzer|mixer|non-?alc|water|soda|juice/i.test(String(p.category || ''));
+        let pool = rm.products;
+        if (!sizeAsked) { const p750 = pool.filter(p => wsRow(p) && is750r(p)); if (p750.length >= 3 && p750.length < pool.length) { console.log('[product_query] general ask ' + JSON.stringify(askedText) + ' — 750 mL bottles only (no size asked): left out ' + (pool.length - p750.length) + ' other size(s)'); pool = p750; } }
+        const asc = pool.slice().sort((a, b) => pr(a) - pr(b));
+        const n = Math.max(q.limit || 3, 6);
+        let pick = asc;
+        if (asc.length > n) {
+          if (cheapAsk) pick = asc.slice(0, n);
+          else { const idx = new Set(); for (let k = 0; k < n; k++) idx.add(Math.round(k * (asc.length - 1) / (n - 1))); pick = [...idx].sort((a, b) => a - b).map(k => asc[k]); }
+        }
+        rm.products = pick; generalSpread = true;
+        console.log('[product_query] general ask ' + JSON.stringify(askedText) + ' — ' + pick.length + ' of ' + asc.length + ', ' + (cheapAsk ? 'cheapest' : 'spread over the price range') + ', cheapest first: ' + pick.map(p => p.name + ' $' + pr(p)).slice(0, 6).join(' | '));
+      }
       // 750 mL is the DEFAULT for wine and spirits when the ask names no size (DC, Dec 1): a product's 750 mL comes before its
       // other sizes (Tito's 750 before Tito's 1.75 L); different products keep their relevance order.
       if (!/\b\d+(?:\.\d+)?\s*(?:ml|l|lt|liters?|litres?|oz)\b|\b(?:magnum|half bottle|split|mini|nip|handle|fifth)\b/i.test(String(q.name || '')) && rm.products.length > 1) {
@@ -712,7 +758,7 @@ async function executeTool(name, input) {
           rm.products = ok;
         }
       }
-      const filtered = rm.products.slice(0, q.limit || 3).map(formatProduct);
+      const filtered = rm.products.slice(0, generalSpread ? Math.max(q.limit || 3, 6) : (q.limit || 3)).map(formatProduct);
       results.push(Object.assign({ query: q.name, found: filtered.length > 0, products: filtered }, rm.searchedAs ? { searched_as: rm.searchedAs } : {},
         stockOut ? { stock: stockOut, stock_note: STOCK.noteFor([{ name: stockOut.product, asked: qQty, available: stockOut.available, need: stockOut.need, similar: stockOut.similar }], { search: true }) } : {},
         !filtered.length && qQty > 1 && !(rm.key && rm.key.length) ? { stock_note: 'Nothing matching "' + searchName + '" has ' + qQty + ' in stock at this store right now.' } : {}));
