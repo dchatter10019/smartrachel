@@ -8,14 +8,15 @@ turns:
   - send: reset
   - send: "yes"
   - send: "1076 Madison Ave, New York, NY 10028"
-  - send: "12 x Cloudy Bay Sauvignon Blanc 750ml\n9 x Chateau Lamour Saint Emilion Grand Cru 750ml"
+  # 6, not 12: the store had 8 Cloudy Bay on Dec 5 — the count asked must be on the shelf for the swap to carry it
+  - send: "6 x Cloudy Bay Sauvignon Blanc 750ml\n9 x Chateau Lamour Saint Emilion Grand Cru 750ml"
   - send: "do you have Kim Crawford Sauvignon Blanc?"
     expect:
       matches: "(?i)Kim Crawford"
   - send: "swap the cloudy bay for the kim crawford"
     expect:
-      matches: "(?i)\\b12x Kim Crawford"
-      not_matches: "(?i)^12x Cloudy Bay"
+      matches: "(?i)\\b6x Kim Crawford"
+      not_matches: "(?im)^6x Cloudy Bay"
       not_contains: ["How many bottles"]
       log_contains: ["[edit-reader] APPLIED"]
   - send: "make the chateau lamour 6"

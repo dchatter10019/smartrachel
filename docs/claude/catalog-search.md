@@ -154,3 +154,15 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   + the connector's rachel_search (product_query). Scenario 230. Catalog drift seen: Rombauer Chardonnay (10019) and The Prisoner
   (10020) are no longer carried (scenarios 114 / search-abbr-rombauer fail on production too); "Wölffer Estate Wine 750 ML $4.39"
   (10012) looks mispriced.
+- Dec 5 (full suite): product_query with NO row at all for a multi-word name searches its trailing name words ("Orin Swift
+  Prisoner" -> "Swift Prisoner" -> "Prisoner"; the store carries no Orin Swift and lists "The Prisoner Napa Valley Red Blend"),
+  keeping only rows that carry every one of those words (a single word under 5 letters is never searched alone); rm.searchedAs
+  = those words so rachel.js [not-found] accepts the rows. The F-0089 producer path only ran when the producer's other bottles
+  came back.
+- Dec 5: "replace the Bacardi with a higher end whiskey" — fact reader upgrade {kind, from}; rachel.js [upgrade] sets the search
+  band from THAT basket line's price: above 1.25x, up to max($60, 4x) (the search had offered a $224 High West Midwinter). Mirror
+  of [cheaper].
+- Dec 5: swaps the LLM runs backwards are refused — fact reader swaps [{from, to}]; a confirm_substitute that puts `from` in place
+  of `to` returns NOT swapped ("[swap] REFUSED backwards swap", email-goody-changes: Tito's already in the basket became Ketel One).
+- QA scenarios that depended on live stock (146, 228, 229) now ask for counts on the shelf / accept the live shortfall; 180 uses
+  Josh Cellars Chardonnay (10019 no longer carries Rombauer Chardonnay) and asserts the outcome, not the abbreviation layer.

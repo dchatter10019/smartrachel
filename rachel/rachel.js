@@ -297,6 +297,23 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
               console.log('[cheaper] "' + String(customerMessage).slice(0, 60) + '" -> ' + tC + ' under the basket\'s ' + ref.name + ' ($' + Number(ref.price).toFixed(2) + ') — product_query, max $' + saInput.max_price);
             } else if (tC) console.log('[cheaper] no basket line of type ' + tC + ' — the model\'s search kept');
           }
+          // "replace the Bacardi with a higher end whiskey" (Sep 29 DC session; Dec 5 full suite: the search came back up to $224
+          // High West Midwinter Night's Dram). The model reads the step-up and the basket line it is from (fact reader upgrade);
+          // the code sets the band from THAT line's price: above it, up to about 4x (at least $60). Mirror of [cheaper].
+          if (basketNow.length && ['product_query', 'recommendation'].includes(saInput.intent)) {
+            const fU = (await MF.factsOf(customerMessage)) || {}, up = fU.upgrade;
+            if (up && typeof up === 'object') {
+              const fromW = String(up.from || '').toLowerCase().split(/\s+/).filter(w => w.length > 2);
+              const ref = fromW.length ? basketNow.find(li => parseFloat(li.price) > 0 && fromW.every(w => String(li.name || '').toLowerCase().includes(w))) : null;
+              if (ref) {
+                const p0 = parseFloat(ref.price);
+                saInput.min_price = Math.round(p0 * 1.25 * 100) / 100;
+                saInput.max_price = Math.max(60, Math.round(p0 * 4));
+                (saInput.queries || []).forEach(q => { if (q) { q.min_price = saInput.min_price; q.max_price = saInput.max_price; } });
+                console.log('[upgrade] "' + String(customerMessage).slice(0, 60) + '" -> ' + (up.kind || 'the kind asked') + ' above the basket\'s ' + ref.name + ' ($' + p0.toFixed(2) + '): $' + saInput.min_price + '-$' + saInput.max_price);
+              } else console.log('[upgrade] the model read a step-up from ' + JSON.stringify(up.from || '') + ' — no basket line by that name, the search kept');
+            }
+          }
           // ...but never when the customer wants the line REPLACED by something else, nor for a product with no varietal to search
           // (Dec 3, DC's email: "Switch the bud light 6 pack to something else" -> product_query "Bud Light 6 x 12 OZ Bottles" ->
           // only Bud Light Lime offered, "the closest available alternative at this store").
@@ -738,6 +755,20 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
         // arrow in code. Real (Oct 3 full suite, arrow-swap-applied): "Rose from Provence -> whispering angel / Remy Cointreau
         // -> Cointreau 750 ML" — the LLM sent original_item = the Provence ROSE line with Cointreau as its replacement: the
         // rosé vanished and Cointreau became 3x.
+        // A swap the LLM runs BACKWARDS is refused (Dec 5 full suite, email-goody-changes: "can we swap the ketel one for titos?"
+        // with Tito's already in the basket -> the LLM replaced Tito's WITH Ketel One). The model's reading of the swap (fact
+        // reader swaps: from = out, to = in) is checked against the tool call: putting in what the customer asked to take out,
+        // in place of what they asked for, never runs.
+        if (saInput.intent === 'confirm_substitute' && saInput.original_item && saInput.replacement_name) {
+          const wordsOf = t => String(t || '').toLowerCase().replace(/[’']/g, '').split(/[^a-z0-9]+/).filter(w => w.length > 2);
+          const has = (name, phrase) => { const n = wordsOf(name).join(' '), w = wordsOf(phrase); return w.length > 0 && w.every(x => n.includes(x)); };
+          const swF = ((await MF.factsOf(customerMessage)) || {}).swaps || [];
+          const back = swF.find(sw => sw && has(saInput.replacement_name, sw.from) && has(saInput.original_item, sw.to));
+          if (back) {
+            console.log('[swap] REFUSED backwards swap: the customer asked ' + JSON.stringify(back.from) + ' -> ' + JSON.stringify(back.to) + ', the call put ' + JSON.stringify(saInput.replacement_name) + ' in place of ' + JSON.stringify(saInput.original_item));
+            return { success: false, error: 'NOT swapped: the basket already has ' + saInput.original_item + ', which is what the customer asked for (' + back.from + ' -> ' + back.to + '). Tell them it is already ' + saInput.original_item + ' — nothing to swap. Do not call confirm_substitute for this again.' };
+          }
+        }
         if (saInput.intent === 'confirm_substitute' && saInput.original_item && saInput.replacement_name) {
           const bl = require('./basket-line.js');
           const pairs = String(customerMessage || '').split(/\r?\n/).map(l => l.match(/^\s*(.+?)\s*(?:->|-&gt;|→)\s*(.+?)\s*$/)).filter(Boolean).map(m => ({ a: m[1], b: m[2] }));

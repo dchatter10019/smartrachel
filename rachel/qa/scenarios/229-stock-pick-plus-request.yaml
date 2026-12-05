@@ -13,6 +13,7 @@ turns:
     expect: {contains: ["J. Lohr Estates Riverstone Chardonnay"]}
   - send: "use J. Lohr Estates Riverstone Chardonnay - 750 ML — $15.39\nalso what pinot grigios do you have around $15?"
     expect:
-      contains: ["2x J. Lohr"]
+      # the J. Lohr count = the KJ shortfall, which follows live stock (2 on Dec 4, 6 on Dec 5)
+      matches: "(?i)\\b\\d+x J\\. Lohr"
       log_contains: ["[stock] the rest of the message goes on"]
       log_not_contains: ["confirm-substitute] line replaced: \"Kendall-Jackson"]

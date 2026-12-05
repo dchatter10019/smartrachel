@@ -597,15 +597,37 @@ async function executeTool(name, input) {
       // A brand's core expressions (the row is the query plus at most Blanco/Silver/Reposado/...)
       // come before its specialty bottles; price order is kept within each group.
       let coreRank = coreFirst(searchName, sorted);
+      // NOTHING at all for a multi-word name: the store may list the wine without its producer AND carry none of the producer's
+      // other bottles ("Orin Swift Prisoner" -> no Orin Swift row; the store has "The Prisoner Napa Valley Red Blend": Dec 5
+      // full suite, F-0089). Search the trailing name words ("Swift Prisoner", then "Prisoner") and keep only rows that carry
+      // every one of them; a single word under 5 letters is never searched alone. Mechanical search fallback, not wording.
+      let tailAs = '';
+      if (!coreRank.length && !kindAsk && !fallbacks.length) {
+        const SMt = require(RACHEL_DIR + '/search-match.js');
+        const wordsT = String(searchName).trim().split(/\s+/);
+        for (let ti = 1; ti < wordsT.length && !tailAs; ti++) {
+          const tail = wordsT.slice(ti).join(' ');
+          if (wordsT.length - ti === 1 && tail.replace(/[^a-z]/gi, '').length < 5) break;
+          const rowsT = ((await searchWithFallbacks(loc.kitchen, loc.client, tail, Math.max(q.limit || 5, 12))) || [])
+            .filter(p => { const pr = p.salePrice || p.price || 0; return pr >= priceRange.min && pr <= priceRange.max && pr > 0; })
+            .filter(p => SMt.distinctiveWords(tail).every(w => SMt.carries(p.name, w)));
+          if (rowsT.length) {
+            tailAs = tail; raw = rowsT; sorted = rowsT.slice().sort((a, b) => (b.salePrice || b.price || 0) - (a.salePrice || a.price || 0)); coreRank = coreFirst(tail, sorted);
+            console.log('[product_query] ' + JSON.stringify(searchName) + ' — no row at all; its name words "' + tail + '" alone: ' + rowsT.slice(0, 3).map(p => p.name).join(' | '));
+          }
+        }
+        if (!tailAs && wordsT.length > 1) console.log('[product_query] ' + JSON.stringify(searchName) + ' — no row at all, nor for its trailing name words');
+      }
       // Relevance before price (search-match.js, shared with rachel.js): the catalog returns loose word matches, and a
       // price-only order put them first — on the connector "Green Chartreuse" came back as Johnnie Walker Green, "Rioja"
       // as an Argentine Malbec blend (DC, Oct 6). Results that don't carry the query's producer words are dropped; none
       // left = not carried here.
       // The text actually searched when a search-normalize layer changed it ("proseco" -> "prosecco"); the reply keeps the
       // customer's words. Only for the main search's rows (a fallback_terms search is still judged by searchName).
-      const matchName = (raw === mainRaw && raw.searchedAs) || searchName;
+      const matchName = tailAs || (raw === mainRaw && raw.searchedAs) || searchName;
       if (matchName !== searchName) console.log('[product_query] relevance judged on the searched text ' + JSON.stringify(matchName) + ' (typed ' + JSON.stringify(searchName) + ')');
       let rm = require(RACHEL_DIR + '/search-match.js').rankByMatch(producerGiven && !q.producer.trim() ? '' : matchName, coreRank);
+      if (tailAs) rm.searchedAs = tailAs;   // rachel.js [not-found] checks the rows against these words
       if (producerGiven && !q.producer.trim()) console.log('[product_query] ' + JSON.stringify(askedText) + ' — the model read no producer: a general ask');
       // A MIXER asked for by name (mixers.js: Coke, OJ, tonic...) with no spirit in the query is never answered with an
       // alcoholic product that carries its word — Oct 8 (connector): "Coca-Cola" -> "Jack Daniel's & Coca-Cola" as found.

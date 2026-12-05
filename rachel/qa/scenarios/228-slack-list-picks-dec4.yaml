@@ -14,9 +14,10 @@ turns:
     expect:
       contains: ["Jameson Irish Whiskey - 750 ML"]
       not_contains: ["Triple Triple", "Pinot Grigio - 1.5 L"]
-  - send: "add 10 Kendall-Jackson Vintner’s Reserve Chardonnay"
+  # 4, not DC's 10: the store had 6 on Dec 5 (catalog data) — what this checks is the exact product added at the stated count
+  - send: "add 4 Kendall-Jackson Vintner’s Reserve Chardonnay"
     expect:
-      matches: "10x Kendall-Jackson Vintner's Reserve Chardonnay"
+      matches: "4x Kendall-Jackson Vintner's Reserve Chardonnay"
       not_contains: ["Which one would you like", "How many bottles"]
   - send: "i meant add the 2 bottles of Bread & Butter Pinot Grigio - 750 ML"
     expect:
