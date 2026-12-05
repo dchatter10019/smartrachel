@@ -3716,13 +3716,25 @@ app.post('/chat', async (req, res) => {
     if ((['addr', 'addr_new'].includes(state.step) || (state.orderStep === 'confirm' && (await modelDecides('addr', sessionKey, message, c => readsIntent(c, 'address'), () => /\b(address|deliver to|delivery location)\b/i.test(message)))))
         && /\b\d{1,6}\s+(?:[A-Za-z]|\d{1,3}(?:st|nd|rd|th)\b)/i.test(message) && !/^\s*(yes|yeah|yep|no|nope|same)\b[\s.!]*$/i.test(message)
         && (addrLike || (console.log('[addr] not geocoded — not address-like: ' + JSON.stringify(message).slice(0, 70)), false))) {   // only a BARE yes/no is skipped; 'no, use 11 Broadway...' is geocoded
-      const addrText = message.replace(/^.*?\b(address|deliver to|delivery location|ship to)\b\s*(to|is|:)?\s*/i, '').replace(/^(no|nope|use|instead)[,.\s]+/i, '').trim();
+      // The ADDRESS is the turn reader's address fact (rule 11): "no, use 11 Broadway, New York, NY" was stored as "no, 11 Broadway,
+      // New York, NY 10004" (Dec 5, staging smoke) — the wording strip below took off "no, " and left "use", and the replace kept
+      // the "no, ". The reading is checked (every word of it is in the message); the strip is the logged fallback with no reading.
+      const trG = await readTurn(sessionKey, message);
+      const rdAddr = String((trG && trG.facts && trG.facts.address) || '').trim();
+      const msgWords = new Set((message.toLowerCase().match(/[a-z0-9]+/g) || []));
+      const rdOk = rdAddr && /\d/.test(rdAddr) && (rdAddr.toLowerCase().match(/[a-z0-9]+/g) || []).every(w => msgWords.has(w));
+      if (rdAddr && !rdOk) console.log('[addr] reader address not in the message, not used: ' + JSON.stringify(rdAddr).slice(0, 70));
+      const addrText = rdOk ? rdAddr : message.replace(/^.*?\b(address|deliver to|delivery location|ship to)\b\s*(to|is|:)?\s*/i, '').replace(/^(no|nope|use|instead)[,.\s]+/i, '').trim();
+      if (!rdOk) console.log('[addr] no reader address — wording fallback: ' + JSON.stringify(addrText).slice(0, 70));
+      // Only an address (the reader read nothing else in the message): the message becomes the geocoded address, so no "no, use"
+      // around it is stored. With a request in it too, only the address part is replaced (the request is still read after).
+      const addrOnly = rdOk && trG.intents && trG.intents.length && trG.intents.every(i => i === 'address');
       const geo = await geocodeAddress(addrText);
       if (geo) {
         const hadZip = require('./address-extract.js').zipOf(message) || undefined;   // never the house number (Nov 19: 10900 NE 8th St ... WA 98004)
         if (!hadZip || hadZip === geo.zip) {
-          console.log('[geocode]', JSON.stringify(addrText).slice(0, 60), '->', geo.formatted);
-          message = message.replace(addrText, geo.formatted);
+          console.log('[geocode]', JSON.stringify(addrText).slice(0, 60), '->', geo.formatted + (addrOnly ? ' (address only — the message is the address)' : ''));
+          message = addrOnly ? geo.formatted : message.replace(addrText, geo.formatted);
           state.geocoded = { formatted: geo.formatted, zip: geo.zip, lat: geo.lat, lng: geo.lng };
         } else if (['addr', 'addr_new'].includes(state.step) && !addrMismatchKept && await zipMismatchReal(geo, hadZip)) {
           // The street is somewhere else than the zip says. Ask, never store it silently (Nov 16, DC on Slack: "425 W 53rd St,

@@ -6,4 +6,4 @@ turns:
   - send: "yes"
     expect: {judge: "either asks for the delivery address, or says it has an address on file and asks whether to use it"}
   - send: "no, use 11 Broadway, New York, NY"
-    expect: {contains: ["10004", "Broadway"], not_contains: ["What is your delivery address"]}
+    expect: {contains: ["delivering to 11 Broadway", "10004"], not_contains: ["What is your delivery address", "to no,", "to use "]}
