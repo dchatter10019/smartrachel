@@ -19,5 +19,5 @@ turns:
     expect:
       contains: ["updated PDF proposal"]
       matches: "(?i)Removed:\\s*\\n\\W*Cloudy Bay"
-      log_contains: ["[edit-reader] APPLIED"]
+      log_contains: ["[removed-lines] recorded"]   # applied in code — by the edit reader or the email quote-edits path (both deterministic)
       pdf_not_contains: ["Cloudy Bay"]

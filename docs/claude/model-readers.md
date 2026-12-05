@@ -193,3 +193,12 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   * store-agent/shopping-agent.js lowWineTier: buildPackage's line_items is a JSON string — "(items || []).filter is not a
     function" crashed every package with a tier warning ("system error" to the customer; Dec 5 08:00 nightly
     event-mixers-expert, already live before this change). Parsed now; a non-list is logged, never thrown.
+  * Full suite after the deploy (Dec 5, 199/220): fixed in the readers — "let's go with Tito's 750 ml" was a yes to checkout
+    (naming a product picks it; the CTA yes is cross-checked with the fact reader's adds / brands) and a 750 mL rule
+    (exact_bottle_ml is never one product's size); "DOM" at the age gate not held (a catalog alias is always held); "take the
+    delivery address off the proposal" saved as driver instructions (proposal_options.address; instructions never with a
+    proposal reading); a brief's own counted wines asked the mix question (stated counts: size_list_for_event omitted);
+    "more beer than wine" + spirits excluded gave spirits 20% (excluded kinds 0 in the lean mix); "2 x Stella ... 24 x 12 oz
+    Cans" asked "which one?" (a pack-sized single product on an empty cart goes to the list builder for pack cover);
+    "do you have a ruffino prosecco" after "rufino" re-ran the misspelling (a re-named product is a new search); mixers in
+    drink_types with none named = the standard set.

@@ -3462,7 +3462,7 @@ app.post('/chat', async (req, res) => {
         // gate must not overwrite the customer's actual request.
         // A short message that IS a product alias ("DOM", "titos") is a request, held through the gate (search-normalize.js).
         // A saved-basket command ("load WAT") is a request too, however short.
-        const greetingOnly = await modelDecides('age-hold', sessionKey, message, c => c.intents.every(i => ['chit_chat', 'other', 'new_order', 'cancel'].includes(i)) && !c.ops.length,   // a greeting / "reset" / start over is nothing to hold
+        const greetingOnly = await modelDecides('age-hold', sessionKey, message, c => c.intents.every(i => ['chit_chat', 'other', 'new_order', 'cancel'].includes(i)) && !c.ops.length && !SN.aliasFor(message),   // a greeting / "reset" / start over is nothing to hold
          
           () => !SN.aliasFor(message) && !require('./saved-baskets.js').parse(message) && (msgLower.length < 12 || /^(hi|hello|hey|yo|hola|good (morning|afternoon|evening)|reset)[\s!.,]*$/i.test(msgLower)));   // the model reads whether it is a request to hold (rule 11)
         if (!greetingOnly && !state.pendingIntent && !freshTurn) {
@@ -5887,7 +5887,9 @@ app.post('/chat', async (req, res) => {
       const tookP = cta.accepted(lc.id, message);
       let took = tookP;
       if (trCta) {
-        const pureNew = readsIntent(trCta, 'product_list', 'event_request', 'new_order', 'saved_basket', 'cancel', 'complaint') || trCta.ops.some(o => o.op === 'add_new');
+        const pureNew = readsIntent(trCta, 'product_list', 'event_request', 'new_order', 'saved_basket', 'cancel', 'complaint') || trCta.ops.some(o => o.op === 'add_new')
+          || (/offer_checkout|offer_order/.test(lc.id) && readsIntent(trCta, 'pick_option', 'search'))   // naming a product is not a yes to checkout
+          || (/offer_checkout|offer_order/.test(lc.id) && (fNamed => (fNamed.adds || []).length > 0 || (fNamed.spirit_brands || []).length > 0)((await MF.factsOf(message, { qa: isQA })) || {}));   // ... nor when the fact reader reads a product in it
         took = !readsIntent(trCta, 'confirm_no') && !pureNew && (readsIntent(trCta, 'confirm_yes', 'place_order') || (lc.id === 'basket.offer_order_or_proposal' && readsIntent(trCta, 'proposal'))
           || (readsIntent(trCta, 'answer') && /^(?:search\.offer_qty|search\.add_more|sub\.offer_named)$/.test(lc.id) && !!(trCta.facts || {}).count));
         if (took !== tookP) console.log('[cta] ' + lc.id + ': the model read ' + trCta.intents.join('+') + ' = ' + (took ? 'TAKEN' : 'not taken') + ', the patterns ' + (tookP ? 'taken' : 'not taken') + ' — the model decides');
@@ -6607,10 +6609,16 @@ app.post('/chat', async (req, res) => {
       console.log('[add-item] add vs replace: the model read ' + AR.intentLabel(addIntentM) + ', the patterns ' + AR.intentLabel(p) + ' — the model decides');
       return addIntentM;
     };
+    let packNamedAdd = false;
     if (trAdd) {
       const addsM = trAdd.ops.filter(o => o.op === 'add_new'), othersM = trAdd.ops.filter(o => o.op !== 'add_new' && o.op !== 'remove');
       const removesM = trAdd.ops.filter(o => o.op === 'remove');
-      if (addsM.length === 1 && !othersM.length && removesM.length <= 1 && !readsIntent(trAdd, 'product_list', 'event_request', 'new_order')) {
+      // A product named WITH a pack size ("2 x Stella ... 24 x 12 oz Cans") on an empty cart goes to the list builder: it covers
+      // a pack the store doesn't carry with more of a smaller one (size cover, Dec 3). The pack size is mechanical parsing.
+      const packNamed = addsM.length === 1 && cartEmpty(state) && /\b\d+\s*[x×]\s*\d+(?:\.\d+)?\s*(?:oz|ml)\b|\b\d+[- ]?pack\b/i.test(String(addsM[0].name || message));
+      packNamedAdd = packNamed;
+      if (packNamed) console.log('[add-item] one product with a pack size on an empty cart — the list builder sizes it (pack cover): ' + JSON.stringify(String(addsM[0].name || '').slice(0, 80)));
+      if (!packNamed && addsM.length === 1 && !othersM.length && removesM.length <= 1 && !readsIntent(trAdd, 'product_list', 'event_request', 'new_order')) {
         let itM = []; try { itM = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
         const a = addsM[0];
         if (removesM.length && !(a.replaces > 0)) a.replaces = removesM[0].line;   // "remove X and add Y" = Y in X's place
@@ -6639,7 +6647,7 @@ app.post('/chat', async (req, res) => {
         if (adA && adA.length === 1) { oneAddRead = adA[0]; console.log('[add-item] the model read ONE product (' + JSON.stringify(adA[0].product) + ') — not deferred for ' + (multiName ? 'the "&"/"and" in the name' : 'another item ' + JSON.stringify(anotherItem)));
           FR.gap('add_item_count', 'disagree', { products: multiName ? 'several names' : 'another item: ' + anotherItem }, { products: 1, product: adA[0].product }, frCtx); } } catch (e) {}
     }
-    if (clsIntent === 'add_item' && !trAdd && (isMultiItem || ((multiName || anotherItem) && !oneAddRead))) { console.log('[add-item] multi-item/multi-name — deferring' + (anotherItem ? ' (names another item: ' + JSON.stringify(anotherItem) + ')' : '')); clsIntent = null; }
+    if (clsIntent === 'add_item' && (packNamedAdd || (!trAdd && (isMultiItem || ((multiName || anotherItem) && !oneAddRead))))) { console.log('[add-item] multi-item/multi-name — deferring' + (anotherItem ? ' (names another item: ' + JSON.stringify(anotherItem) + ')' : '')); clsIntent = null; }
     // A bare CATEGORY ("Add beers as well", "add some wine", "add seltzers") is not one product to look up: the model adds it
     // (sized for the event when there is one). Dec 3, DC's email (Foodie For All, 10012): "I dont see any beers. Add beers as
     // well" -> add-item searched "beers" (0 rows) -> "I couldn't find beers at the store" while the store has dozens.
@@ -6905,7 +6913,7 @@ app.post('/chat', async (req, res) => {
     // the classifier's network call failed, the retry labeled "Instead of Bacardi – replace with a higher
     // end whiskey / Don Julio and Casamigos" change_instructions (0.75) and the basket's product names were
     // saved as the driver instructions. A label the message doesn't support is dropped, not acted on.
-    if (clsIntent === 'change_instructions' && !(await modelDecides('order', sessionKey, message, c => c.details_kind === 'instructions', () => /\b(instructions?|notes?|driver|deliver(?:y|ing)?|door(?:man)?|buzz(?:er)?|lobby|concierge|front desk|reception|leave (?:it|them|the)|gate|code|floor|suite|apt|apartment|unit|loading dock|call (?:me|when|on arrival)|text (?:me|when)|ring|knock|security|mailroom)\b/i.test(message)))) {
+    if (clsIntent === 'change_instructions' && !(await modelDecides('order', sessionKey, message, c => c.details_kind === 'instructions' && !readsIntent(c, 'proposal'), () => /\b(instructions?|notes?|driver|deliver(?:y|ing)?|door(?:man)?|buzz(?:er)?|lobby|concierge|front desk|reception|leave (?:it|them|the)|gate|code|floor|suite|apt|apartment|unit|loading dock|call (?:me|when|on arrival)|text (?:me|when)|ring|knock|security|mailroom)\b/i.test(message)))) {
       console.log('[order] change_instructions label ignored — no delivery-instruction words in the message: ' + JSON.stringify(message.slice(0, 80)));
       clsIntent = null;
     }
@@ -6916,7 +6924,7 @@ app.post('/chat', async (req, res) => {
     // Nor a drinks list / basket edit that merely mentions a note (Nov 13, DC on Slack: "2 x Red wine around $30 ...\n1 x Corona
     // ... Change Corona Light to 1 case ... Add the note '40 guests ...'" was saved whole as the driver's instructions, twice).
     const instrListEdit = isCountedList(message) || require('./proposal-edits.js').editsIn(message.replace(/\badd (?:the |a )?notes?\b[^.\n]*/gi, '')).length > 0;
-    const instrFallback = !instrListEdit && (await modelDecides('order', sessionKey, message, c => c.details_kind === 'instructions', () => /\b(instruction|instructions|note|notes|tell the driver|for the driver)\b/i.test(message) && /\b(change|update|set|add|make it|use)\b/i.test(message)));
+    const instrFallback = !instrListEdit && (await modelDecides('order', sessionKey, message, c => c.details_kind === 'instructions' && !readsIntent(c, 'proposal'), () => /\b(instruction|instructions|note|notes|tell the driver|for the driver)\b/i.test(message) && /\b(change|update|set|add|make it|use)\b/i.test(message)));
     if (instrListEdit && /\b(instruction|instructions|note|notes)\b/i.test(message) && clsIntent !== 'change_instructions') console.log('[order] instructions word fallback NOT applied — the message is a drinks list / basket change: ' + JSON.stringify(message.slice(0, 80)));
     if (instrFallback && clsIntent !== 'change_instructions' && ((clsSeen && clsSeen.intent !== 'change_instructions' && clsSeen.confidence >= 0.8) || briefFields >= 3)) {
       console.log('[order] instructions word fallback NOT applied — ' + (briefFields >= 3 ? 'an event brief (' + briefFields + ' field lines)' : 'classifier says ' + clsSeen.intent + ' ' + clsSeen.confidence.toFixed(2)) + ': ' + JSON.stringify(message.slice(0, 80)));
@@ -7623,7 +7631,7 @@ app.post('/chat', async (req, res) => {
       // INSTRUCTIONS CHANGE at confirm: "change the delivery instructions to X", "add a note:
       // X", "tell the driver X". Real bug: this matched the TIME-change pattern (it contains
       // "delivery" + "change") and asked for a time. Parse the new text, update, re-render.
-      const isInstrChange = !yesWords.some(w => msgLower === w) && (await modelDecides('order', sessionKey, message, c => c.details_kind === 'instructions', () => /\b(instruction|instructions|note|notes|tell the driver|driver should|for the driver)\b/i.test(message)));
+      const isInstrChange = !yesWords.some(w => msgLower === w) && (await modelDecides('order', sessionKey, message, c => c.details_kind === 'instructions' && !readsIntent(c, 'proposal'), () => /\b(instruction|instructions|note|notes|tell the driver|driver should|for the driver)\b/i.test(message)));
       if (cls === 'change_instructions' || isInstrChange) {
         const newInstr = message.replace(/^.*?\b(instructions?|notes?|driver)\b\s*(to|:|-|—|should|is|are)?\s*/i, '').trim();
         setDriverNote(state.orderData, /^(none|no|nothing|remove|clear)\b/i.test(newInstr) ? '' : newInstr);
@@ -8012,7 +8020,7 @@ app.post('/chat', async (req, res) => {
     // code — every estimate, the order summary and the PDF (regenerated when one was sent). Real (Oct 5, DC): the LLM
     // zeroed the tax on one PDF only, the next estimate and PDF had 10% again; "take out the address" was refused.
     let taxCmd = TAXCMD.read(message);
-    const addrCmd = TAXCMD.proposalAddress(message);
+    const addrCmd = await MF.decide('proposal address', await MF.factsOf(message, { qa: isQA }), x => (x.proposal_options && ['hide', 'show'].includes(x.proposal_options.address)) ? x.proposal_options.address : null, () => TAXCMD.proposalAddress(message));
     let feeCmd = TAXCMD.fees(message);   // "tax to 8.8875%", "tip $50 flat", "delivery $0" (Oct 13, Sean)
     // The model's reading of the fees when the code's patterns found none (fact-reader.js): same path from here on.
     if (!taxCmd && !feeCmd && !isInternalMsg) {   // the model's fee reading, whatever the wording (rule 11)

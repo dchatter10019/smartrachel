@@ -55,7 +55,7 @@ async function spiritTypes(text, o) { const r = await reading(text, o), EP = req
 async function spiritBrands(text, o) { const r = await reading(text, o);
   return decide('spirit brands', r, x => (x.spirit_brands || []).reduce((a, b) => { if (b && b.type && String(b.brand || '').trim()) a[b.type] = String(b.brand).trim().toLowerCase(); return a; }, {}), () => require('./spirit-brands.js').brandsIn(text)); }
 async function mixersFor(text, o) { const r = await reading(text, o), MX = require('./mixers.js');
-  return decide('mixers', r, x => { const k = (x.mixers || []).filter(m => MX.MIXERS.some(y => y.key === m)); return k.length ? { keys: k, defaulted: false } : x.mixers_unnamed ? { keys: MX.DEFAULT_MIXERS.slice(), defaulted: true } : { keys: [], defaulted: false }; },
+  return decide('mixers', r, x => { const k = (x.mixers || []).filter(m => MX.MIXERS.some(y => y.key === m)); return k.length ? { keys: k, defaulted: false } : (x.mixers_unnamed || (x.drink_types || []).includes('mixers')) ? { keys: MX.DEFAULT_MIXERS.slice(), defaulted: true } : { keys: [], defaulted: false }; },
     () => MX.mixersFor(text), (m, c) => canon(m.keys) === canon(c && c.keys)); }
 async function mixedDrinks(text, o) { const r = await reading(text, o);
   return decide('mixed drinks', r, x => !!(x.mixed_drinks || (x.mixers || []).length || x.mixers_unnamed), () => require('./mixers.js').mixedDrinks(text)); }
@@ -76,7 +76,11 @@ async function servingMix(text, cats, requireCue, o) { const r = await reading(t
     // (mostly one kind: 2 kinds 65/35, 3 kinds 50/25/25; "a over b": 50/30/20)
     if ((!sm || typeof sm !== 'object') && x.mix_bias) {
       const [a, b] = String(x.mix_bias).split('>');
-      if (cats.includes(a)) { sm = {}; for (const k of cats) sm[k] = k === a ? (cats.length >= 3 ? 50 : 65) : k === b ? (cats.length >= 3 ? 30 : 35) : (cats.length >= 3 ? (b && cats.includes(b) ? 20 : 25) : 35); }
+      // the kinds the customer left out (excluded_drink_types) get 0 and the shares go over the kinds still in play
+      const KIND = { cocktails: 'spirits', liquor: 'spirits', mixed_drinks: 'spirits', seltzer: 'beer', cider: 'beer' };
+      const out = new Set((x.excluded_drink_types || []).map(t => KIND[t] || t));
+      const live = cats.filter(k => !out.has(k));
+      if (live.includes(a)) { sm = {}; for (const k of cats) sm[k] = !live.includes(k) ? 0 : k === a ? (live.length >= 3 ? 50 : 65) : k === b ? (live.length >= 3 ? 30 : 35) : (live.length >= 3 ? (b && live.includes(b) ? 20 : 25) : 35); }
     }
     if (!sm || typeof sm !== 'object') return null;
     const v = {}; let tot = 0; for (const k of cats) { v[k] = Math.max(0, +sm[k] || 0); tot += v[k]; }
