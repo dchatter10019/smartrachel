@@ -2382,7 +2382,14 @@ app.post('/chat', async (req, res) => {
     res.json = (payload) => {
       try {
         const c = events.ctx();
-        if (!(c && c.transcribed) && trMsg && !/^__/.test(String(trMsg))) {
+        // A reset (Slack "reset" / "start over" / "clear" sends __greeting__) is written as its own row: without it the nightly
+        // reviewer saw a basket, then "yes" -> the age question's new-order menu, and filed "a bare yes wipes the basket" three
+        // times (F-0380 / F-0399 / F-0404, Dec 4 — each was DC's reset, then "yes" to the age question).
+        if (!(c && c.transcribed) && trMsg === '__greeting__') {
+          require('./transcripts.js').write({ session: session_id, channel: events.channelOf(format, context), customer: String((context && context.user_email) || '').toLowerCase(), qa: isQA,
+            message: '[the customer reset the conversation (reset / start over / clear)]', reply: payload && (payload.text || payload.response), action: 'reset' });
+          if (c) c.transcribed = true;
+        } else if (!(c && c.transcribed) && trMsg && !/^__/.test(String(trMsg))) {
           require('./transcripts.js').write({ session: session_id, channel: events.channelOf(format, context), customer: String((context && context.user_email) || '').toLowerCase(), qa: isQA,
             message: trMsg, reply: payload && (payload.text || payload.response), action: 'early_reply' });
           if (c) c.transcribed = true;
@@ -3326,7 +3333,10 @@ app.post('/chat', async (req, res) => {
       'my order history', 'order history', 'my last order', 'reorder', 'buy before', 'ordered before',
       'purchase history', 'my purchases', 'did i ever buy', 'did i ever order', 'did i buy', 'did i order',
       'have i bought', 'have i ordered', 'have i purchased', 'have i ever bought', 'have i ever ordered'];
-    if (email && orderHistoryTriggers.some(t => msgLower.includes(t))) {
+    // THE MODEL DECIDES (rule 11): the turn reader's asks.order_history; the word list is the logged fallback with no reading.
+    // Dec 5 (staging): a saved basket's name "Kim Crawford reorder", given at "what would you like to call this basket?", hit
+    // "reorder" here and went to the LLM, which said "saved" with nothing saved.
+    if (email && !/^__/.test(message) && (await modelDecides('order-history', sessionKey, message, c => !!(c.asks && c.asks.order_history), () => orderHistoryTriggers.some(t => msgLower.includes(t))))) {
       const today = new Date().toISOString().split('T')[0];
       const gbrainContextOH = await getCustomerContext('', '', context?.client_id || 'airculinaire', email).catch(() => '');
       const addressRuleOH = `\n\n## DELIVERY ADDRESS\nZip: ${state.zip}. Address: ${state.address}. NEVER ask about address or age for an order-history lookup — this is a read-only question, not an order.\n\n## AGE\nCustomer is verified 21+. Never ask for age.\n\n## TODAY'S DATE\n${today} — use this to compute since/until ISO dates for relative phrases like "yesterday", "last week", "this month" when calling ShoppingAgent intent="order_history".`;
@@ -4065,7 +4075,17 @@ app.post('/chat', async (req, res) => {
         return sbReply(SB.listText(who));
       }
       if (sbCmd && sbCmd.kind === 'save') {
-        const itemsS = cartNow();
+        // An order placed in this session clears the cart; "save the basket" right after it saves THAT order's lines (Dec 4, DC on
+        // Slack after the iCapital order: "save the basket" x3 got "What else can I get you?", "I'm not able to save baskets", then
+        // "your cart is empty" — F-0401). Only while the placed order is open in the session (placedForReader), within 24h.
+        let itemsS = cartNow(), fromPlaced = null;
+        if (!itemsS.length) {
+          const poS = placedForReader(state);
+          if (poS && poS.lines.length && state.placedOrder.placedAt && Date.now() - state.placedOrder.placedAt < 24 * 3600000) {
+            itemsS = poS.lines; fromPlaced = poS.id;
+            console.log('[saved-basket] cart empty — saving the order just placed (' + poS.id + '): ' + itemsS.length + ' line(s)');
+          }
+        }
         if (!itemsS.length) { console.log('[saved-basket] save NOT done — the cart is empty'); return sbReply('Your cart is empty right now, so there\'s nothing to save yet. Add some drinks and then say "save this basket as <name>".'); }
         if (!sbCmd.name) {
           state.pendingSaveName = { at: Date.now() }; saveFlowState();
@@ -4080,7 +4100,8 @@ app.post('/chat', async (req, res) => {
           return sbReply((replaced ? 'Updated your saved basket *' + entry.name + '* (first saved ' + SB.fmtDate(entry.created_at) + ')' : 'Saved your basket as *' + entry.name + '*') +
             ' — ' + itemsS.length + ' item' + (itemsS.length === 1 ? '' : 's') + ', ' + SB.money(entry.total) + ' product total.\n\n' + itemsS.map(SB.lineText).join('\n') +
             (evTxtS ? '\n\nSaved with the event: ' + evTxtS + '.' : '') +
-            '\n\nSay "load ' + entry.name + '" any time to bring it back, or "show my saved baskets" to see them all. Your cart is unchanged — would you like to place the order, generate a PDF proposal, or keep editing?');
+            '\n\nSay "load ' + entry.name + '" any time to bring it back, or "show my saved baskets" to see them all. ' +
+            (fromPlaced ? 'These are the lines of order #' + fromPlaced + ', which is already placed — nothing about it changed.' : 'Your cart is unchanged — would you like to place the order, generate a PDF proposal, or keep editing?'));
         } catch (e) { console.log('[saved-basket] save FAILED: ' + e.message); return sbReply('Sorry — I couldn\'t save that basket just now. Please try again in a moment.'); }
       }
       if (sbCmd && (sbCmd.kind === 'load' || sbCmd.kind === 'delete')) {

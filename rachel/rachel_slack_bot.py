@@ -251,6 +251,7 @@ def _handle_unlocked(event: dict, say, client):
 
     # Special commands
     if text.lower() in ("reset", "start over", "clear"):
+        log.info(f"[{user_id}] {text[:80]} (reset command — history cleared, greeting sent)")
         clear_history(user_id)
         gbrain_cache.pop(user_id, None)
         # Get greeting via rachel so age badge shows

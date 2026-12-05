@@ -1,0 +1,33 @@
+name: save-basket-after-order-placed
+fresh: true
+tags: [saved-basket]
+# F-0401 (Dec 4, DC on Slack, after the iCapital order was placed): "Save the baskwet" -> "What else can I get you?",
+# "I said save the basket" -> "I'm not able to save baskets", "save the basket" -> "your cart is empty". Placing the order
+# clears the cart; a save right after it saves the placed order's lines. QA = dry run (nothing is really placed).
+context: {user_name: "Quinn Tester"}
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "425 W 53rd St, New York, NY 10019"
+  - send: "need a kim crawford"
+  - send: "1"
+  - send: "2"
+  - send: "place the order"
+  - send: "same"
+  - send: "same"
+  - send: "9175550100"
+  - send: "tomorrow at 5 pm ET"
+  - send: "none"
+  - send: "15%"
+    expect: {contains: ["Order Summary"]}
+  - send: "yes"
+    expect: {matches: "(?i)order (is |was |has been )?(confirmed|placed)"}
+  - send: "Save the baskwet"
+    expect:
+      contains: ["call this basket"]
+      not_contains: ["cart is empty", "not able to save", "What else can I get you"]
+  - send: "Kim Crawford reorder"
+    expect:
+      contains: ["Kim Crawford reorder", "Kim Crawford", "already placed"]
+      not_contains: ["cart is empty"]
+      log_contains: ["[saved-basket] cart empty — saving the order just placed"]

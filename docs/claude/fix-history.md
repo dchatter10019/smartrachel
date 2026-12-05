@@ -334,3 +334,16 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   printed January 3, 2027 on three PDFs. (5) A per-bottle limit is the fact reader's (prompt: a product's price the customer
   mentions is not a limit); a saved model limit is re-read by the model once and dropped when it reads none. Scenario 231,
   qa/unit/dec4-email-rose.test.js. Catalog: "Wölffer Estate Wine - 750 ML" $4.39 (10012) is filed as rosé — looks mispriced.
+
+## Dec 5 — open-findings review (F-0349 … F-0405)
+- F-0380 / F-0399 / F-0404 ("a bare yes wipes the basket", 3x Dec 4) were DC's Slack `reset`: rachel_slack_bot.py's reset branch
+  sent `__greeting__` without logging the text, the greeting asked the age question, and "yes" answered it. Transcripts had
+  no row for the reset, so the nightly reviewer saw basket -> "yes" -> new-order menu. Now: a `reset` transcript row
+  (action reset) and a bot log line. Dismissed, not a Rachel bug.
+- F-0401: "save the basket" right after an order was placed -> "your cart is empty" (placing clears the cart). The save
+  now takes the open placed order's lines (placedForReader, within 24h). Scenario 234.
+- Order-history bypass (server.js, before the age gate) was a word list ("reorder", "did i order", ...): a basket name
+  "Kim Crawford reorder" went to the LLM, which claimed a save. Now the turn reader's asks.order_history decides; the
+  list is the logged fallback. Reader prompt: at "what would you like to call this basket?" the reply is the name (save,
+  never load).
+- Address: "no, use 11 Broadway ..." was stored with "no, " — the geocode text is the reader's facts.address (d5db6e8).
