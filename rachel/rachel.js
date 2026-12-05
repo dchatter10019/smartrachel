@@ -138,6 +138,7 @@ const ALL_TOOLS = [
 
 const ORDER_CONFIRMATION_WORDS = ['yes', 'yeah', 'yep', 'yup', 'confirm', 'confirmed', 'go ahead', 'place it', 'place the order', 'sounds good', 'that works', 'correct', 'do it', 'please place', 'looks good', 'lgtm', 'proceed', 'ok place', 'okay place'];
 
+const MF = require('./model-facts.js');   // rule 11: the model reads every wording (Dec 5)
 async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, onProposalGenerated, customerMessage, alreadyConfirmed, requesterEmail, sendEmailFn, lastProposalUrl, onUnavailableItems, onProductDiscussed, onSubstituteConfirmed, currentLineItems, onShowBasket, eventParams, onUpdateQuantity, onOrderPlaced, sessionState, customerSaid = '') {
   console.log(`[tool] ${toolName}`, JSON.stringify(toolInput).slice(0, 500));
   try {
@@ -252,7 +253,7 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           {
             const pendAll = [].concat((sessionState && sessionState.pendingSubstitutes) || [], fresh ? nf.items.map(x => x.name) : []);
             const qs = Array.isArray(saInput.queries) ? saInput.queries : [];
-            if (['product_query', 'recommendation'].includes(saInput.intent) && pendAll.length && qs.length <= 1 && /\b(another|other|different|use|swap|replace|instead)\b/i.test(String(customerMessage || ''))) {
+            if (['product_query', 'recommendation'].includes(saInput.intent) && pendAll.length && qs.length <= 1 && (await MF.flag('another product for a pending one', customerMessage, x => x.alternatives || x.replace_with_other || x.item_changes, () => /\b(another|other|different|use|swap|replace|instead)\b/i.test(String(customerMessage || ''))))) {
               const { varietalOf: vOf } = (() => { try { return require('/home/ubuntu/store-agent/alternatives.js'); } catch (e) { return { varietalOf: () => '' }; } })();
               const qv = vOf((qs[0] && (qs[0].name || qs[0].term)) || saInput.occasion || '') || vOf(customerMessage);
               const hit = qv ? [...new Set(pendAll)].filter(pn => vOf(pn) === qv) : [];
@@ -265,6 +266,7 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
             }
           }
           const ALT_RE = /\balt\w{0,3}nativ|\bsimilar\b|\bsubstitut|\bcomparable\b|\bequivalent|\bsomething (?:else )?like\b|\bclose to\b|\binstead\b|\blike (?:those|these|them|that|it)\b|\bnot even close\b|\bcloser\b/i;
+          const altAsk = fresh ? await MF.flag('alternatives ask', customerMessage, 'alternatives', () => ALT_RE.test(String(customerMessage || ''))) : false;   // the model reads it (rule 11)
           // A reprice of wines already in the basket ("find alternative wines around $20") is not an
           // alternatives search: those products ARE carried. Real bug (smoke, Sep 27): the LLM sent the
           // 3 basket wines to alternatives; Domaines Ott had no market price and got Dom Perignon Rosé
@@ -277,7 +279,7 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           // word "spirits" (0 rows), then alternatives became that same recommendation — "not finding other tequila options",
           // while Teremana Blanco $43.99 was on the shelf and found by name minutes later). In code: the basket line of that type
           // -> a product_query for the type under THAT line's price.
-          if (/\b(?:cheaper|cheapest|less expensive|more affordable|lower[- ]?pric\w*|less pricey|inexpensive|lower cost|budget(?:-| )friendly|value)\b/i.test(String(customerMessage || '')) && basketNow.length && ['product_query', 'recommendation', 'alternatives'].includes(saInput.intent)) {
+          if (basketNow.length && ['product_query', 'recommendation', 'alternatives'].includes(saInput.intent) && (await MF.flag('cheaper ask', customerMessage, x => !!x.cheaper, () => /\b(?:cheaper|cheapest|less expensive|more affordable|lower[- ]?pric\w*|less pricey|inexpensive|lower cost|budget(?:-| )friendly|value)\b/i.test(String(customerMessage || ''))))) {
             const { spiritType: stC } = require('./spirit-type.js');
             const { varietalOf: vC } = (() => { try { return require('/home/ubuntu/store-agent/alternatives.js'); } catch (e) { return { varietalOf: () => '' }; } })();
             const typeOfC = t => stC(String(t || '')) || vC(String(t || '')) || '';
@@ -298,7 +300,7 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           // ...but never when the customer wants the line REPLACED by something else, nor for a product with no varietal to search
           // (Dec 3, DC's email: "Switch the bud light 6 pack to something else" -> product_query "Bud Light 6 x 12 OZ Bottles" ->
           // only Bud Light Lime offered, "the closest available alternative at this store").
-          const wantsOther = /\b(?:something|anything)\s+else\b|\b(?:an)?other\s+(?:one|brand|beer|wine|option|type|kind|style)\b|\bdifferent\b|\b(?:switch|swap|replace|change)\b[^.?!\n]{0,60}\b(?:to|for|with)\b/i.test(String(customerMessage || ''));
+          const wantsOther = await MF.flag('replace with something else', customerMessage, 'replace_with_other', () => /\b(?:something|anything)\s+else\b|\b(?:an)?other\s+(?:one|brand|beer|wine|option|type|kind|style)\b|\bdifferent\b|\b(?:switch|swap|replace|change)\b[^.?!\n]{0,60}\b(?:to|for|with)\b/i.test(String(customerMessage || '')));
           const noVarietal = Array.isArray(saInput.originals) && saInput.originals.some(o => { try { return !require('/home/ubuntu/store-agent/alternatives.js').varietalOf(o.name); } catch (e) { return false; } });
           if (saInput.intent === 'alternatives' && Array.isArray(saInput.originals) && saInput.originals.length && (wantsOther || noVarietal)) console.log('[ShoppingAgent] alternatives kept (not a reprice): ' + (wantsOther ? 'the customer wants the line replaced' : 'no varietal to search') + ' — ' + saInput.originals.map(o => o.name).join(', ')),
             saInput.originals = saInput.originals.map(o => { const li = inBasket(o); return li ? Object.assign({}, o, { basket_price: parseFloat(li.price) || 0, exclude: [].concat(o.exclude || [], [li.name]) }) : o; });
@@ -317,13 +319,13 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           if (saInput.intent === 'alternatives' && !(Array.isArray(saInput.originals) && saInput.originals.length) && fresh) {
             saInput.originals = nf.items;
             console.log('[ShoppingAgent] alternatives: originals filled from the last not-found search: ' + nf.items.map(x => x.name).join(' | '));
-          } else if (fresh && saInput.intent === 'product_query' && ALT_RE.test(String(customerMessage || '')) && (saInput.queries || []).some(q => !nf.items.some(x => normNF(x.name).includes(normNF(q.name || q.term || '').split(' ').slice(0, 2).join(' '))))) {
+          } else if (fresh && saInput.intent === 'product_query' && altAsk && (saInput.queries || []).some(q => !nf.items.some(x => normNF(x.name).includes(normNF(q.name || q.term || '').split(' ').slice(0, 2).join(' '))))) {
             // A search naming OTHER products is not a request for alternatives to the not-found ones.
             // Real bug (Sep 29, Slack): "Instead of Bacardi ..." + a not-found "high end whiskey"
             // rerouted Rachel's Macallan / Johnnie Walker / Woodford searches to alternatives for
             // "high end whiskey" (0 picks, 4 times) and she told DC search was broken.
             console.log('[ShoppingAgent] ALTERNATIVES ROUTING skipped — product_query names other products: ' + saInput.queries.map(q => q.name || q.term).join(' | '));
-          } else if (fresh && ['product_query', 'recommendation'].includes(saInput.intent) && ALT_RE.test(String(customerMessage || ''))) {
+          } else if (fresh && ['product_query', 'recommendation'].includes(saInput.intent) && altAsk) {
             console.log('[ShoppingAgent] ALTERNATIVES ROUTING: ' + saInput.intent + ' -> alternatives for ' + nf.items.map(x => x.name).join(' | '));
             ['queries', 'occasion', 'category', 'budget_per_bottle', 'min_price', 'max_price'].forEach(k => delete saInput[k]);
             saInput.intent = 'alternatives';
@@ -342,7 +344,7 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
         }
         if (saInput.intent === 'product_query') {
           const m = String(customerMessage || '').toLowerCase();
-          const wantsRec = /\b(recommend|recommendation|suggest|suggestion|what(?:'s| is) good|what do you (?:recommend|suggest|think)|pick (?:something|one|a)|any (?:good|nice)|your (?:pick|favorite)|something (?:nice|good))\b/.test(m);
+          const wantsRec = await MF.flag('recommendation ask', customerMessage, 'recommendation', () => /\b(recommend|recommendation|suggest|suggestion|what(?:'s| is) good|what do you (?:recommend|suggest|think)|pick (?:something|one|a)|any (?:good|nice)|your (?:pick|favorite)|something (?:nice|good))\b/.test(m));
           // Classifier label first ('show me a nice white wine' is a recommend ask with no
           // keyword); the regex remains the fallback when the classifier didn't run.
           const clsRec = eventParams && eventParams.classified_intent === 'recommend';
@@ -359,7 +361,10 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           if ((clsRec || wantsRec) && !specific && saInput._cheaperThan) console.log('[ShoppingAgent] RECOMMENDATION ROUTING skipped — a cheaper search under the basket line ' + saInput._cheaperThan);
           if ((clsRec || wantsRec) && !specific && !saInput._cheaperThan) {
             const q = qs[0] || {};
-            const cat = q.category || (/\bwine\b/.test(m) ? 'wine' : /\b(vodka|gin|rum|tequila|whisk|bourbon|scotch|spirit)/.test(m) ? 'spirits' : /\b(beer|lager|ipa|seltzer)\b/.test(m) ? 'beer' : '');
+            const rCat = q.category ? null : await MF.factsOf(customerMessage);   // the kind asked for: the model's drink_types (rule 11)
+            const dCat = rCat ? (rCat.drink_types || []) : null;
+            const cat = q.category || (dCat ? (dCat.includes('wine') ? 'wine' : dCat.some(t => t === 'spirits' || t === 'cocktails') ? 'spirits' : dCat.some(t => t === 'beer' || t === 'seltzer') ? 'beer' : '')
+              : (/\bwine\b/.test(m) ? 'wine' : /\b(vodka|gin|rum|tequila|whisk|bourbon|scotch|spirit)/.test(m) ? 'spirits' : /\b(beer|lager|ipa|seltzer)\b/.test(m) ? 'beer' : ''));
             const occ = q.name || '';
             console.log('[ShoppingAgent] RECOMMENDATION ROUTING: product_query ->', 'recommendation', '| category:', cat, '| occasion:', occ);
             saInput.intent = 'recommendation';
@@ -374,7 +379,7 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
         // {category:"beer"} alone, then product_query "wheat beer kolsch" found nothing and the customer heard "no Kölsch").
         try {
           const BSr = require('./beer-styles.js');
-          const stylesR = BSr.stylesIn(String(customerMessage || '')).filter(x => x.key !== 'na');
+          const stylesR = (await MF.beerStylesRec(customerMessage)).filter(x => x.key !== 'na');
           if (stylesR.length && saInput.intent === 'recommendation' && !saInput.occasion && !saInput.query && (!saInput.category || /beer/i.test(saInput.category))) {
             saInput.query = String(customerMessage || '').slice(0, 400); saInput.category = 'beer';
             console.log('[recommendation] beer styles from the customer\'s words: ' + stylesR.map(x => x.label).join(', '));
@@ -410,15 +415,17 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
         if ((saInput.intent === 'custom_list' || saInput.intent === 'menu_build') && eventParams && eventParams.named_products) {
           const m = String(customerMessage || '').toLowerCase();
           const numIn = (re) => { const x = m.match(re); return x ? parseFloat(String(x[1]).replace(/,/g, '')) : null; };
-          let newBudget = numIn(/budget[^0-9$]*\$?\s*([\d,]+(?:\.\d+)?)\s*k?/i);
-          if (newBudget && /\d\s*k\b/i.test(m)) newBudget = newBudget * 1000;
-          const newGuests = numIn(/(\d+)\s*(?:people|guests|ppl|attendees|heads?)\b/i);
+          // the model reads the changed budget / guests / hours (rule 11); the number patterns only with no reading
+          const pcM = await MF.paramChange(customerMessage, () => { let b = numIn(/budget[^0-9$]*\$?\s*([\d,]+(?:\.\d+)?)\s*k?/i); if (b && /\d\s*k\b/i.test(m)) b = b * 1000;
+            return { budget: b, guests: numIn(/(\d+)\s*(?:people|guests|ppl|attendees|heads?)\b/i), hours: numIn(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/i) }; });
+          let newBudget = pcM.budget;
+          const newGuests = pcM.guests;
           // "the budget is 6 per person" = $6 x guests, never a $6 total (per-person-budget.js; Nov 20, DC on Slack).
-          const ppB = require('./per-person-budget.js').perPerson(customerMessage);
+          const ppB = await MF.perPerson(customerMessage);
           const gPP = newGuests || eventParams.guests || saInput.guests;
           if (ppB && gPP && (newBudget === ppB || newBudget == null)) { newBudget = Math.round(ppB * gPP); console.log('[per-person-budget] override: $' + ppB + ' per person x ' + gPP + ' guests = $' + newBudget + ' budget'); }
-          const newHours  = numIn(/(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/i);
-          const mentionsItems = /\b(add|remove|swap|replace|instead|also|plus|drop|without)\b/i.test(m);
+          const newHours  = pcM.hours;
+          const mentionsItems = await MF.flag('also changes products', customerMessage, x => x.item_changes || (x.adds || []).length > 0, () => /\b(add|remove|swap|replace|instead|also|plus|drop|without)\b/i.test(m));
           const changes = [newBudget, newGuests, newHours].filter(v => v !== null).length;
           if (changes >= 1 && !mentionsItems) {
             try {
@@ -439,7 +446,7 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
         // A per-person BUDGET the model read as drinks per person, or left out ("100, 3 hours, 6 per person" answering
         // guests / hours / total budget — Nov 20, DC on Slack: built 6 drinks a person, no budget, $1,756 for 100 guests).
         if ((saInput.intent === 'custom_list' || saInput.intent === 'menu_build') && !saInput._paramChange) {
-          const ppB2 = require('./per-person-budget.js').perPerson(customerMessage);
+          const ppB2 = await MF.perPerson(customerMessage);
           const g2 = Number(saInput.guests) || (eventParams && Number(eventParams.guests)) || 0;
           if (ppB2 && g2) {
             const tot = Math.round(ppB2 * g2);
@@ -493,7 +500,7 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
             const invented = names.filter(c => MOD.test(c) && said.indexOf(c.split(' ')[0]) < 0);
             const allGeneric = names.every(c => GENERIC.test(c) || invented.indexOf(c) >= 0);
             const EPg = require('./event-prefs.js'), SMg = require('./serving-mix.js');
-            const ownSpirits = EPg.spiritTypesIn(said), cocktailNamed = SMg.knownCocktails().some(n => said.indexOf(String(n).toLowerCase()) >= 0);
+            const ownSpirits = await MF.spiritTypes(said), cocktailNamed = await MF.cocktailNamed(said);   // the model reads them (rule 11)
             const listLines = String((sessionState && sessionState.originalRequest) || '').split('\n').filter(l => /^\s*[-•*]?\s*\d+\s*(?:x|×)\s*\S/i.test(l)).length;
             // The customer's own spirit types ("bourbon, vodka, gin, tequila, rum") are no reason to skip the package: menu_build
             // takes them as spirit_types below (never trimmed). Nov 10 (DC on Claude Code): that brief went out as a plain
@@ -516,7 +523,7 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
         if (saInput.intent === 'custom_list' || saInput.intent === 'alternatives' || saInput.intent === 'product_query') {
           try {
             const saidL = String(customerSaid || '') + '\n' + String(customerMessage || '');
-            const mbL = require('./bottle-size.js').minBottleMlIn(saidL) || (sessionState && sessionState.minBottleMl) || 0;
+            const mbL = (await MF.minBottleMl(saidL)) || (sessionState && sessionState.minBottleMl) || 0;
             if (mbL) { saInput.min_bottle_ml = mbL; if (sessionState && !sessionState.minBottleMl) sessionState.minBottleMl = mbL; console.log('[bottle-size] ' + saInput.intent + ': wine / spirit bottles of ' + mbL + ' mL or larger (the customer asked)'); }
           } catch (e) { console.log('[bottle-size] error: ' + e.message); }
         }
@@ -528,12 +535,12 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           try {
             const MX = require('./mixers.js');
             const said = String(customerSaid || '') + '\n' + String(customerMessage || '') + '\n' + String((sessionState && sessionState.originalRequest) || '') + '\n' + String((eventParams && eventParams.serving_mix_text) || '');   // the serving-mix answer is handled in code (server.js), not in the LLM's history
-            const mxF = MX.mixersFor(said), mx = mxF.keys;
-            saInput.mixers = mx; saInput.mixed_drinks = MX.mixedDrinks(said);
+            const mxF = await MF.mixersFor(said), mx = mxF.keys;   // the model reads the mixers (rule 11)
+            saInput.mixers = mx; saInput.mixed_drinks = await MF.mixedDrinks(said);
             if (mxF.defaulted) { saInput.mixers_default = true; console.log('[mixers] "mixers" asked for, none named — the standard set: ' + mx.join(', ')); }
-            { const mb = require('./bottle-size.js').minBottleMlIn(said) || (sessionState && sessionState.minBottleMl) || 0; if (mb) { saInput.min_bottle_ml = mb; console.log('[bottle-size] the customer asked for ' + mb + ' mL or larger wine / spirit bottles'); } }
-            { const xb = require('./bottle-only.js').exactSizeIn(said) || (sessionState && sessionState.bottleSizeOnly) || 0; if (xb) { saInput.exact_bottle_ml = xb; console.log('[bottle-only] wine / spirit slots in ' + xb + ' mL bottles (the customer asked for that size only)'); } }
-            { const nw = [...new Set([].concat(require('./wine-coverage.js').noWineTypesIn(said), (eventParams && eventParams.no_wine_types) || []))]; if (nw.length) { saInput.no_wine_types = nw; console.log('[wine-coverage] wine kinds left out of this build (the customer\'s words / an earlier removal): ' + nw.join(', ')); } }
+            { const mb = (await MF.minBottleMl(said)) || (sessionState && sessionState.minBottleMl) || 0; if (mb) { saInput.min_bottle_ml = mb; console.log('[bottle-size] the customer asked for ' + mb + ' mL or larger wine / spirit bottles'); } }
+            { const xb = (await MF.exactBottleMl(said)) || (sessionState && sessionState.bottleSizeOnly) || 0; if (xb) { saInput.exact_bottle_ml = xb; console.log('[bottle-only] wine / spirit slots in ' + xb + ' mL bottles (the customer asked for that size only)'); } }
+            { const nw = [...new Set([].concat(await MF.noWineTypes(said), (eventParams && eventParams.no_wine_types) || []))]; if (nw.length) { saInput.no_wine_types = nw; console.log('[wine-coverage] wine kinds left out of this build (the customer\'s words / an earlier removal): ' + nw.join(', ')); } }
             if (mx.length || saInput.mixed_drinks) console.log('[mixers] from the customer\'s words: ' + (mx.join(', ') || 'none named') + (saInput.mixed_drinks ? ' — mixed drinks (mixing-grade spirits)' : ''));
           } catch (e) { console.log('[mixers] error: ' + e.message); }
           // Which spirits / which beer the customer asked for (event-prefs.js, Oct 9) — from this message, the original request
@@ -541,18 +548,18 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           try {
             const EP = require('./event-prefs.js'), cats = (saInput.categories || []).map(c => String(c).toLowerCase()).join(' ');
             const brief = String(customerMessage || '') + '\n' + String((sessionState && sessionState.originalRequest) || '') + '\n' + String((eventParams && eventParams.serving_mix_text) || '');
-            const sp = !cats || /spirit|liquor/.test(cats) ? EP.spiritTypesIn(brief) : null, bs = !cats || /beer/.test(cats) ? EP.beerStyleIn(brief) : null;
+            const sp = !cats || /spirit|liquor/.test(cats) ? await MF.spiritTypes(brief) : null, bs = !cats || /beer/.test(cats) ? await MF.beerStyle(brief) : null;   // the model reads them (rule 11)
             if (sp) saInput.spirit_types = sp.types;
             if (bs) saInput.beer_style = bs;
             // "more white than red", "more beer than wine", "heavy on the spirits" (event-wishes.js, Oct 21 — the Voiceflow
             // agent's ParseRequest rules): read in code, never the LLM's call.
-            const EW = require('./event-wishes.js'), wl = EW.wineLeanIn(brief), mb = EW.mixBiasIn(brief);
+            const wl = await MF.wineLean(brief), mb = await MF.mixBias(brief);
             if (wl) saInput.wine_lean = wl;
             if (mb) saInput.mix_bias = mb;
             if (wl || mb) console.log('[event-wishes] from the customer\'s words:' + (wl ? ' wine lean ' + wl : '') + (mb ? ' mix bias ' + mb : ''));
             // The brand chosen for a spirit type, anywhere in the conversation ("use high west for bourbon"; F-0288: a
             // rebuild put Woodford back). Tequila stays with the Mi Campo rule (mi-campo.js).
-            const sbr = require('./spirit-brands.js').brandsIn(String(customerSaid || '') + '\n' + String(customerMessage || ''));
+            const sbr = await MF.spiritBrands(String(customerSaid || '') + '\n' + String(customerMessage || ''));
             delete sbr.tequila;
             if (Object.keys(sbr).length) { saInput.spirit_brands = sbr; console.log('[spirit-brands] menu_build: ' + Object.keys(sbr).map(k => k + ' = ' + sbr[k]).join(', ') + ' (the customer chose it)'); }
             if (sp || bs) console.log('[event-prefs] from the customer\'s words: ' + (sp ? 'spirits ' + sp.types.join(', ') + ' (' + sp.why + ')' : '') + (sp && bs ? ' · ' : '') + (bs ? 'beer ' + bs.label : ''));
@@ -565,7 +572,7 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
         if ((saInput.intent === 'menu_build' || (saInput.intent === 'custom_list' && saInput.guests)) && saInput.hours && !saInput.drinks_per_person && !(eventParams && eventParams.hours) && !saInput._paramChange) {
           const said = String(customerSaid || '') + '\n' + String(customerMessage || '');
           const HOURS_RE = /\b\d+(?:\.\d+)?\s*(?:-|to)?\s*(?:\d+(?:\.\d+)?\s*)?(?:hours?|hrs?|hr)\b|\b(?:an?|one|two|three|four|five|six|seven|eight|half)[\s-]+(?:an?\s+)?(?:hours?|hrs?|day)\b|\ball[- ](?:day|night|evening)\b|\b\d{1,2}(?::\d\d)?\s*(?:am|pm)?\s*(?:-|to|until|till|–)\s*\d{1,2}(?::\d\d)?\s*(?:am|pm)\b|\bdrinks?\s+(?:per|a|each)\s+(?:person|head|guest)/i;
-          if (!HOURS_RE.test(said)) {
+          if (!(await MF.flag('event length stated', said, x => +x.hours > 0 || !!x.event_time || +(x.drink_rate && x.drink_rate.per_person) > 0, () => HOURS_RE.test(said)))) {
             console.log('[ShoppingAgent] REFUSED ' + saInput.intent + ': hours=' + saInput.hours + ' was never stated by the customer — the LLM must ask the event length');
             return { success: false, error: 'NEED_DURATION: the customer has not said how long the event is. Do NOT assume or default the hours. Ask exactly one question: "How long is the event? (e.g. 3 hours)" — then build with their answer.' };
           }
@@ -712,8 +719,8 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
         // line (anchored to its price), never a plain search. Real (Oct 3 full suite, event-list-swap-by-number): the LLM
         // sometimes sent product_query "Pinot Noir 750 mL" — Goldeneye $73 listed first as the stand-in for La Crema ~$25.
         if (saInput.intent === 'product_query' && Array.isArray(saInput.queries) && saInput.queries.length === 1
-            && /\b(instead|swap|replace|switch|different)\b|\b(use|try|get|pick|choose|want|need)\s+(an)?other\b/i.test(customerMessage || '')
-            && !/\b(add|more|extra)\b/i.test(customerMessage || '')) {
+            && (await MF.flag('another one of a basket line', customerMessage, x => !!(x.replace_with_other || x.alternatives) && !(x.adds || []).length,
+              () => /\b(instead|swap|replace|switch|different)\b|\b(use|try|get|pick|choose|want|need)\s+(an)?other\b/i.test(customerMessage || '') && !/\b(add|more|extra)\b/i.test(customerMessage || '')))) {
           let bkS = []; try { bkS = JSON.parse(currentLineItems || '[]') || []; } catch (e) {}
           const q = saInput.queries[0] || {};
           let hits = bkS.filter(it => require('./basket-line.js')([it], q.name) === 0);
@@ -1223,13 +1230,13 @@ RULES:
   if (listNote) console.log('[list-note] ' + listLines.length + ' quantity-led lines — the LLM is told to use custom_list');
   // A stated bottle/case count with no event detail is an order (DC, Oct 5: "44 bottles of prosecco and the budget is
   // $1000" was asked "Is this for an event? ... how many guests and how many hours?").
-  const statedQty = listNote ? null : require('./qty-order.js').statedQuantity(customerMessage);
+  const statedQty = listNote ? null : await MF.statedQuantity(customerMessage);   // the model reads it (rule 11)
   const qtyNote = statedQty ? '## THIS TURN — QUANTITY GIVEN\nThe customer said how many to buy ("' + statedQty.text.trim() + '…"). This is a product order, not an event: do NOT ask whether it is for an event, or for guests or hours. Call ShoppingAgent intent="custom_list" now with that qty (qty_from_customer: true), plus budget if they gave one.' : '';
   if (qtyNote) console.log('[qty-order] stated quantity ' + statedQty.qty + ' ("' + statedQty.text.trim() + '") — no event questions, custom_list');
   // Specific products named with no counts (bullets / lines copied from a search) are bottles to price, not an event to size
   // (Nov 11, DC: "When I am asking for just specific bottles don't ask for how many guests etc").
   const namedLines = (listNote || qtyNote) ? [] : String(customerMessage || '').split(/\r?\n/).filter(l => /^\s*[-•*·]\s*[A-Za-z]/.test(l) || /^\s*[A-Za-z].*\s[—–]\s*\$\s*\d/.test(l));
-  const namedNote = namedLines.length >= 2 && !/\b(?:guests?|people|attendees|hours?|budget|event|party)\b/i.test(customerMessage)
+  const namedNote = namedLines.length >= 2 && !(await MF.flag('event details', customerMessage, x => !!x.event || +x.guests > 0 || +x.hours > 0 || !!x.budget, () => /\b(?:guests?|people|attendees|hours?|budget|event|party)\b/i.test(customerMessage)))
     ? '## THIS TURN — SPECIFIC PRODUCTS\nThe customer named ' + namedLines.length + ' specific products. Never ask how many guests, how long, the budget, or whether it is an event. Where no quantity is given use 1 each and say so in one line ("1 of each — tell me any you\'d like more of"). A swap / replace request still uses confirm_substitute.' : '';
   if (namedNote) console.log('[named-list] ' + namedLines.length + ' named product lines without counts — no event questions, 1 each');
   const systemBlocks = [

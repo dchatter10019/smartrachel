@@ -53,7 +53,10 @@ rachel/turn-reader.js reads every /chat message (one Sonnet 4.6 call, ~$0.004) a
 point: checkout, order summary, list builds, picks, add-item (incl. add vs replace), new order, offers' yes/no, saved baskets,
 address vs request, placed-order changes, checkout steps, complaints, check-again, drinks check, staff asks. Wording regex runs
 only when there is no reading, and logs "the model decides" on every disagreement. New interpretation bugs go into the
-reader's prompt / schema, never a new regex. Detail: docs/claude/model-readers.md (TURN READER HANDOVER, every route).
+reader's prompt / schema, never a new regex. Every other wording reader (event build, sizes, mixers, styles, serving mix,
+quantities, yes/no at every step, proposal options, contact/time/instructions changes) is model-first too: rachel/model-facts.js
+(fact reader) and server.js modelDecides() (turn reader). Detail: docs/claude/model-readers.md (TURN READER HANDOVER, every route;
+EVERY WORDING TO THE MODEL).
 
 ## Secrets (never print them)
 - /etc/rachel.env: Slack tokens, ANTHROPIC_API_KEY, GOOGLE_MAPS_API_KEY, QA_SLACK_CHANNEL, SLACK_QA_USER_TOKEN

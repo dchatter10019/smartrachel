@@ -35,7 +35,11 @@ const RACHEL_DIR = require('path').join(__dirname, '..', 'rachel');
 function lowWineTier(items) {
   const FLOOR = 12;
   const named = li => { if (li.customer_qty) return true; try { return !!(li.label && li.match && require(RACHEL_DIR + '/search-match.js').keyOf(String(li.label)).length); } catch (e) { return false; } };
-  const low = (items || []).filter(li => li.category === 'wine' && (parseFloat(li.price) || 0) > 0 && parseFloat(li.price) < FLOOR && !named(li));
+  // buildPackage returns line_items as a JSON STRING (functions.js): a string here crashed every package with a tier warning
+  // ("(items || []).filter is not a function", Dec 5 nightly event-mixers-expert -> "system error" to the customer)
+  if (typeof items === 'string') { try { items = JSON.parse(items); } catch (e) { console.log('[tier] line_items not JSON — no low-tier note: ' + e.message); return ''; } }
+  if (!Array.isArray(items)) { console.log('[tier] line_items not a list — no low-tier note'); return ''; }
+  const low = items.filter(li => li.category === 'wine' && (parseFloat(li.price) || 0) > 0 && parseFloat(li.price) < FLOOR && !named(li));
   if (!low.length) return '';
   const desc = low.map(li => li.qty + 'x ' + li.name + ' at $' + parseFloat(li.price).toFixed(2)).join('; ');
   const shortfall = low.reduce((t, li) => t + li.qty * (FLOOR - parseFloat(li.price)), 0);

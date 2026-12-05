@@ -40,6 +40,7 @@ async function checkStoreCoverage(zip) {
   }
 }
 
+const MF = require('./model-facts.js');   // rule 11 (Dec 5): every wording read by the model; patterns only as the logged fallback
 const express = require('express');
 const { rachelChat } = require('./rachel.js');
 const { getCustomerContext, getD2CSession, saveD2CSession, saveBasket, clearBasket } = require('./gbrain.js');
@@ -1413,7 +1414,7 @@ async function validateDeliveryTime(state, message, email, format, res) {
   // doesn't specify a time zone, rachel should ask for clarification"). The zone is kept for the conversation
   // (state.custZone) — every later time and window list is in it.
   // "yes" to "Which time zone is <time> in? ... reply yes if it's <the delivery address's zone>" = that zone (Nov 16, DC).
-  const statedZone = explicitZoneIn(message) || (state.orderData.pendingWhen && /^\s*(?:yes|yeah|yep|yup|correct|right|that'?s (?:right|correct|it))\b[\s.!]*$/i.test(message) ? zoneForAddress(state.address) : '');
+  const statedZone = explicitZoneIn(message) || (state.orderData.pendingWhen && (await modelDecides('delivery-tz', keyOfState(state), message, READ_YES, () => /^\s*(?:yes|yeah|yep|yup|correct|right|that'?s (?:right|correct|it))\b[\s.!]*$/i.test(message))) ? zoneForAddress(state.address) : '');
   if (statedZone) { state.orderData.custZone = statedZone; state.custZone = statedZone; }
   const custZone = statedZone || state.orderData.custZone || state.custZone || '';
   if (!statedZone && custZone) console.log('[delivery-tz] no zone in "' + message.slice(0, 40) + '" — using the zone the customer stated earlier: ' + custZone);
@@ -1569,7 +1570,7 @@ function ctaTurn(st, body, question, msg, context) {
   const captured = !!(e.ev && e.ev.discussed_capture);   // [product-discussed]: the searched product held as context
   const changed = !captured && (e.basket0 ? events.basketOf(st).sig !== e.basket0.sig : false);
   // "only 750 mL or above" (Nov 25, DC on Slack): a smaller bottle is never the offered stand-in ("Kim Crawford ... 375 mL is in stock — swap it in?")
-  const minMlC = (() => { try { return require('./bottle-size.js').minBottleMlIn(String(msg || '')) || st.minBottleMl || 0; } catch (x) { return 0; } })();
+  const minMlC = st.turnMinBottleMl || st.minBottleMl || 0;   // this message's wish = the model's reading at the turn start (rule 11)
   const mlOfC = t => { const m = String(t || '').toLowerCase().match(/(\d+(?:\.\d+)?)\s*(ml|l)\b/); return m ? (m[2] === 'ml' ? +m[1] : +m[1] * 1000) : 0; };
   const opts = [...String(body).matchAll(OPTION_LINE_RE)].filter(m => !/^\s*\d+\s*x\b/i.test(m[0])).map(m => ({ name: m[1].trim(), size: m[2].trim(), price: parseFloat(m[3].replace(/,/g, '')) }))
     .filter(o => { const ml = mlOfC(o.size + ' ' + o.name); if (minMlC && ml && ml < minMlC - 10) { console.log('[cta] stand-in ' + JSON.stringify(o.name + ' ' + o.size) + ' NOT offered — the customer asked for ' + minMlC + ' mL or larger'); return false; } return true; });
@@ -1783,13 +1784,28 @@ async function placedOrderRead(sessionKey, message, po) {
   const r = tr && tr.placed_order;
   if (!r) return patt;
   const kind = r.paid ? (r.change === 'items' ? 'paid_items' : 'paid') : r.change === 'details' ? 'details' : null;
-  const out = { names: r.refers, paid: r.paid, kind, change: r.refers && (r.change !== 'none' || r.paid), items: r.change === 'items', cancel: r.cancel, by: 'model' };
+  const out = { names: r.refers, paid: r.paid, kind, change: r.refers && (r.change !== 'none' || r.paid), items: r.change === 'items', cancel: r.cancel, by: 'model', pattChange: !!(patt.kind || patt.change) };
   const diff = ['names', 'paid', 'kind', 'change', 'items', 'cancel'].filter(k => !!out[k] !== !!patt[k] || (k === 'kind' && out.kind !== patt.kind));
   if (diff.length) console.log('[order-change] placed order ' + (po && po.order_id) + ': the model read ' + JSON.stringify(r) + ', the patterns differ on ' + diff.join(', ') + ' — the model decides');
   return out;
 }
 // The model's yes / no on a reading: true / false / null (no decision).
 function readsIntent(chk, ...intents) { return !!(chk && chk.intents.some(i => intents.includes(i))); }
+// Rule 11 (DC, Dec 5: "change all of it as I said before"): what a message MEANS is the turn reader's checked reading; the old
+// wording pattern runs only with no reading (logged), and every disagreement is logged "the model decides".
+async function modelDecides(label, sessionKey, message, test, fallback) {
+  const chk = sessionKey ? await readTurn(sessionKey, message) : null;
+  let p = false; try { p = !!fallback(); } catch (e) {}
+  if (!chk) { if (p) console.log('[' + label + '] no model reading — the wording pattern decides (fallback)'); return p; }
+  let m = false; try { m = !!test(chk); } catch (e) {}
+  if (m !== p) console.log('[' + label + '] the model read ' + chk.intents.join('+') + ' -> ' + m + ' (the wording pattern: ' + p + ') — the model decides');
+  return m;
+}
+// An email that asks to place the order: the model's reading (rule 11); email-order.js's command words only with no reading.
+const isOrderCmd = (sk, msg) => modelDecides('email-order', sk, msg, c => readsIntent(c, 'place_order'), () => require('./email-order.js').isOrderCommand(msg));
+const READ_YES = c => readsIntent(c, 'confirm_yes') && !readsIntent(c, 'confirm_no');
+const READ_NO = c => readsIntent(c, 'confirm_no') && !readsIntent(c, 'confirm_yes');
+function keyOfState(st) { return Object.keys(flowState).find(k => flowState[k] === st) || ''; }
 function threadEventDate(sessionKey) {
   const ED = require('./event-date.js');
   const list = threadCustomerEmails(sessionKey);
@@ -1912,7 +1928,7 @@ async function callRachel({ sessionKey, message, context, format, gbrainContext,
     stateForEmail.codeDoneForCheck = stateForEmail.codeDoneThisTurn.slice();   // the not-done check reads it after the reply (instructions.js)
     delete stateForEmail.codeDoneThisTurn;
   }
-  if (stateForEmail.originalRequest && /\b(?:original|initial|first|earlier)\s+(?:request|order|list|ask|email)\b|\bwhat i (?:asked|requested)\b|\bmatch(?:es)?\s+(?:my|the)\s+(?:request|list|order)\b/i.test(message)) {
+  if (stateForEmail.originalRequest && (await modelDecides('original-compare', sessionKey, message, c => c.asks.compare_original, () => /\b(?:original|initial|first|earlier)\s+(?:request|order|list|ask|email)\b|\bwhat i (?:asked|requested)\b|\bmatch(?:es)?\s+(?:my|the)\s+(?:request|list|order)\b/i.test(message)))) {
     try {
       const OC = require('./original-compare.js');
       const cmp = OC.compare(stateForEmail.originalRequest, basketBefore, stateForEmail.onHand || []);
@@ -2555,12 +2571,14 @@ app.post('/chat', async (req, res) => {
         // in one message kept both Josh Cellars wines and the 50 Prosecco). Every /chat channel; not an email order command
         // (that one has its own follow-up below).
         const FILE_EDITS = /\b(?:remove|take (?:out|off)|drop|delete|add|reduce|increase|decrease|lower|raise|change|changes|swap|switch|replace|instead|make (?:it|that|the)|from \d+ to \d+|already have)\b/i;
-        const fileFollow = rest && FILE_EDITS.test(rest) && !/\b(?:place|create|submit)\s+(?:the\s+|an?\s+|my\s+)?order\b|\bpayment link\b/i.test(rest) && !req.body.file_followup_of;
+        // the model reads whether the typed text asks for changes / to place the order (rule 11); the patterns only with no reading
+        const fileFollow = rest && !req.body.file_followup_of && (await MF.flag('file follow-up changes', rest, x => !!(x.item_changes || (x.adds || []).length || (x.on_hand || []).length || (x.unit_corrections || []).length) && !x.place_order,
+          () => FILE_EDITS.test(rest) && !/\b(?:place|create|submit)\s+(?:the\s+|an?\s+|my\s+)?order\b|\bpayment link\b/i.test(rest), { qa: isQA }));
         if (fileFollow) {
           const skF = session_id || `${context?.account_id || 'anon'}-${context?.kitchen_location || 'noloc'}`;   // = sessionKey (defined below)
           message = lines.join('\n');
           // a minimum bottle size typed with the file ("only 750 mL or above for wines") holds for the file's list too
-          try { const mbF = require('./bottle-size.js').minBottleMlIn(rest); if (mbF) { flowState[skF] = flowState[skF] || {}; flowState[skF].minBottleMl = mbF; console.log('[bottle-size] ' + mbF + ' mL or larger kept for the conversation (typed with the file)'); } } catch (e) {}
+          try { const mbF = await MF.minBottleMl(rest, { qa: isQA }); if (mbF) { flowState[skF] = flowState[skF] || {}; flowState[skF].minBottleMl = mbF; console.log('[bottle-size] ' + mbF + ' mL or larger kept for the conversation (typed with the file)'); } } catch (e) {}
           console.log('[order-file] the message also asks for changes — the file\'s ' + lines.length + ' line(s) are built first, then the changes run as their own turn: ' + JSON.stringify(rest.slice(0, 100)));
           const _jFF = res.json.bind(res);
           res.json = async (payload) => {
@@ -2603,6 +2621,8 @@ app.post('/chat', async (req, res) => {
   console.log(`[rachel] context:`, JSON.stringify({ kitchen_location: context?.kitchen_location, client_id: context?.client_id, user_email: context?.user_email }));
 
   const sessionKey = session_id || `${context?.account_id || 'anon'}-${context?.kitchen_location || 'noloc'}`;
+  // Every reader of this message reads it as the answer to Rachel's last message (fact-reader.js setContext; rule 11)
+  try { if (message && !/^__/.test(String(message))) require('./fact-reader.js').setContext(message, String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || '')); } catch (e) {}
   const _originalJson = res.json.bind(res);
   res.json = (body) => {
     try {
@@ -3427,7 +3447,7 @@ app.post('/chat', async (req, res) => {
       } else {
         console.log('[age] no clear answer (' + age.why + ') — asking again: ' + JSON.stringify(message).slice(0, 60));
         // A question about the gate itself gets a real answer, not the canned line.
-        if (/\b(why|what for|how come|do you need|is (this|that) (necessary|required))\b/i.test(message) && /\b(age|old|21|birthday|id)\b/i.test(message)) {
+        if (await modelDecides('age', sessionKey, message, c => c.asks.why_age, () => /\b(why|what for|how come|do you need|is (this|that) (necessary|required))\b/i.test(message) && /\b(age|old|21|birthday|id)\b/i.test(message))) {
           const why = 'It\'s the law — Bevvi can only sell alcohol to adults, so I\'m required to confirm you\'re 21 or older before we continue. Are you 21 or older?';
           return res.json({ text: why, response: why });
         }
@@ -3442,7 +3462,9 @@ app.post('/chat', async (req, res) => {
         // gate must not overwrite the customer's actual request.
         // A short message that IS a product alias ("DOM", "titos") is a request, held through the gate (search-normalize.js).
         // A saved-basket command ("load WAT") is a request too, however short.
-        const greetingOnly = !SN.aliasFor(message) && !require('./saved-baskets.js').parse(message) && (msgLower.length < 12 || /^(hi|hello|hey|yo|hola|good (morning|afternoon|evening)|reset)[\s!.,]*$/i.test(msgLower));
+        const greetingOnly = await modelDecides('age-hold', sessionKey, message, c => c.intents.every(i => ['chit_chat', 'other', 'new_order', 'cancel'].includes(i)) && !c.ops.length,   // a greeting / "reset" / start over is nothing to hold
+         
+          () => !SN.aliasFor(message) && !require('./saved-baskets.js').parse(message) && (msgLower.length < 12 || /^(hi|hello|hey|yo|hola|good (morning|afternoon|evening)|reset)[\s!.,]*$/i.test(msgLower)));   // the model reads whether it is a request to hold (rule 11)
         if (!greetingOnly && !state.pendingIntent && !freshTurn) {
           state.pendingIntent = message; saveFlowState();
           const ack = 'Thanks — I have your request and will pick it up right after one quick check. Are you 21 or older?';
@@ -3515,9 +3537,9 @@ app.post('/chat', async (req, res) => {
         if (Date.now() - (pf.at || 0) < 30 * 60000) {
           apPick = AP.pick(message, pf.options || []);
           // "yes" to the airport's general address
-          if (!apPick && pf.airport && /^\s*(?:y(?:es|ep|eah|up)?|sure|ok(?:ay)?|correct|that'?s (?:it|right|correct)|right|confirm(?:ed)?)\b/i.test(message) && !AEx.findAddress(message)) apPick = pf.airport;
+          if (!apPick && pf.airport && !AEx.findAddress(message) && (await modelDecides('airport', sessionKey, message, READ_YES, () => /^\s*(?:y(?:es|ep|eah|up)?|sure|ok(?:ay)?|correct|that'?s (?:it|right|correct)|right|confirm(?:ed)?)\b/i.test(message)))) apPick = pf.airport;
           // an FBO named that wasn't in the list: looked up at that airport
-          if (!apPick && !AEx.findAddress(message) && message.split(/\s+/).length <= 6 && !/^\s*(?:no|nope)\b/i.test(message)) {
+          if (!apPick && !AEx.findAddress(message) && message.split(/\s+/).length <= 6 && !(await modelDecides('airport', sessionKey, message, READ_NO, () => /^\s*(?:no|nope)\b/i.test(message)))) {
             const r2 = await AP.resolve({ code: pf.code, fbo: message.replace(/[^A-Za-z0-9&' ]+/g, ' ').trim() });
             if (r2 && r2.one) apPick = r2.one;
           }
@@ -3553,7 +3575,7 @@ app.post('/chat', async (req, res) => {
         console.log('[airport] delivery address = ' + apPick.full + ' (' + apPick.code + ', from the ' + apFrom + ')');
         const okA = 'Got it — delivering to ' + apPick.full + ((apPick.types || []).includes('airport') ? ' (' + apPick.code + ')' : ' (the FBO at ' + apPick.code + ')') + '. If it should go to another FBO or address, just send it.';
         // the request to run now: the held one, else this message when it asks for something beyond the airport
-        const replay = state.pendingIntent || (apFrom === 'message' && REQ_AT_ADDR_AP.test(message) ? message : '');
+        const replay = state.pendingIntent || (apFrom === 'message' && (await modelDecides('airport', sessionKey, message, c => readsIntent(c, 'product_list', 'event_request', 'search', 'proposal', 'edit_basket', 'pick_option', 'saved_basket', 'question'), () => REQ_AT_ADDR_AP.test(message))) ? message : '');
         if (replay) {
           state.pendingIntent = null; saveFlowState();
           message = replay; msgLower = message.toLowerCase();
@@ -3637,7 +3659,7 @@ app.post('/chat', async (req, res) => {
     if (state.addrMismatch && (['addr', 'addr_new'].includes(state.step) || (state.step === 'ready' && !state.orderStep && !state.proposalStep))) {
       const mm = state.addrMismatch; state.addrMismatch = null; saveFlowState();
       const normA = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (/^\s*(?:yes|yeah|yep|yup|correct|right|ok|okay|sure|that'?s (?:it|right|correct)|use (?:it|that|that one))\b[\s.!]*$/i.test(message)) {
+      if (await modelDecides('addr', sessionKey, message, c => READ_YES(c) && !readsIntent(c, 'address'), () => /^\s*(?:yes|yeah|yep|yup|correct|right|ok|okay|sure|that'?s (?:it|right|correct)|use (?:it|that|that one))\b[\s.!]*$/i.test(message))) {
         console.log('[addr] zip mismatch — customer accepted Google\'s address: ' + mm.formatted);
         message = mm.formatted; msgLower = message.toLowerCase();
         addrMismatchKept = true;   // a yes is final — never the same question again (Nov 19: "yes" re-asked 3x for SeaTac)
@@ -3664,6 +3686,7 @@ app.post('/chat', async (req, res) => {
     const strongAddr = !!require('./address-extract.js').findAddress(message) || STREET_W.test(message);
     let addrLike = strongAddr || (message.trim().split(/\s+/).length <= 8 && !REQ_SHAPED.test(message));
     let addrModelReq = false;   // the model read this message as a drinks request (held below, whatever its words)
+    let addrRead = false;   // the turn reader read this message: its request / not-a-request decides, never the wording list below
     // The model decides between a short drinks request and an address (Nov 30, DC: "build it"): only for a short message with a
     // number and no street word, at an address question. Its reading: an add / drink kinds / proposal ask and no delivery
     // address = a request (held); a delivery address = address-like. REQ_SHAPED above is the fallback with no reading.
@@ -3683,12 +3706,14 @@ app.post('/chat', async (req, res) => {
     if (['addr', 'addr_new'].includes(state.step)) {
       const trA = await readTurn(sessionKey, message);
       if (trA) {
+        addrRead = true;
         const isAddr = readsIntent(trA, 'address'), isReq = !isAddr && readsIntent(trA, 'product_list', 'event_request', 'search', 'proposal', 'edit_basket', 'pick_option', 'saved_basket');
         if (isAddr && !addrLike) { console.log('[addr] the turn reader read an address (' + trA.intents.join('+') + ') — address-like'); addrLike = true; addrModelReq = false; }
         else if (isReq && addrLike && !strongAddr) { console.log('[addr] the turn reader read a request (' + trA.intents.join('+') + '), not an address — held'); addrLike = false; addrModelReq = true; }
+        else if (isReq && !strongAddr && !addrModelReq) { console.log('[addr] the turn reader read a request (' + trA.intents.join('+') + ') — held'); addrModelReq = true; }
       }
     }
-    if ((['addr', 'addr_new'].includes(state.step) || (state.orderStep === 'confirm' && /\b(address|deliver to|delivery location)\b/i.test(message)))
+    if ((['addr', 'addr_new'].includes(state.step) || (state.orderStep === 'confirm' && (await modelDecides('addr', sessionKey, message, c => readsIntent(c, 'address'), () => /\b(address|deliver to|delivery location)\b/i.test(message)))))
         && /\b\d{1,6}\s+(?:[A-Za-z]|\d{1,3}(?:st|nd|rd|th)\b)/i.test(message) && !/^\s*(yes|yeah|yep|no|nope|same)\b[\s.!]*$/i.test(message)
         && (addrLike || (console.log('[addr] not geocoded — not address-like: ' + JSON.stringify(message).slice(0, 70)), false))) {   // only a BARE yes/no is skipped; 'no, use 11 Broadway...' is geocoded
       const addrText = message.replace(/^.*?\b(address|deliver to|delivery location|ship to)\b\s*(to|is|:)?\s*/i, '').replace(/^(no|nope|use|instead)[,.\s]+/i, '').trim();
@@ -3772,7 +3797,7 @@ app.post('/chat', async (req, res) => {
         // address, as at the age gate; anything else gets a concrete example, not the same line.
         // Digits are fine when the message isn't address-like ("revise the package ... 150 guests, $1,500"; Oct 7).
         const looksLikeRequest = (!/\d/.test(message) || !addrLike) && message.split(/\s+/).length >= 2 && /\b(want|need|order|looking|do you|have|show|price|how much|bottles?|wine|beer|vodka|tequila|whiskey|bourbon|champagne|spirits|party|event|recommend|package|guests?|budget|revise|add|change)\b/i.test(message);
-        if ((looksLikeRequest || addrModelReq) && !state.pendingIntent && !freshTurn) {
+        if ((addrRead ? addrModelReq : looksLikeRequest) && !state.pendingIntent && !freshTurn) {   // the model decides (rule 11); the word list only with no reading
           state.pendingIntent = message; saveFlowState();
           console.log('[addr] request at the address step — held for after the address: ' + JSON.stringify(message).slice(0, 70));
           const askR = 'Happy to help with that — first, what\'s your delivery address? (street, city, state and zip, e.g. "425 W 53rd St, New York, NY 10019" — or an airport code + FBO, e.g. "Atlantic Aviation KTEB")';
@@ -3848,7 +3873,7 @@ app.post('/chat', async (req, res) => {
         }
         const ok = `Got it! Delivering to ${state.address}. How can I help you today?`;
         return res.json({ text: ok, response: ok });
-      } else if (!/\b\d{5}\b/.test(message) && noWords.some(w => msgLower === w || msgLower.startsWith(w + ' '))) {
+      } else if (!/\b\d{5}\b/.test(message) && (await modelDecides('addr', sessionKey, message, c => READ_NO(c) && !readsIntent(c, 'address'), () => noWords.some(w => msgLower === w || msgLower.startsWith(w + ' '))))) {
         // Only a BARE no asks again. 'No, use 100 Federal St, Boston, MA 02110' carries the
         // answer — the zip branch below handles it in one turn (real case: it re-asked).
         state.step = 'addr_new';
@@ -4205,10 +4230,12 @@ app.post('/chat', async (req, res) => {
           '. If they named cocktails: build the WHOLE event now in ONE custom_list (Cocktail mode) — the event\'s wine and beer lines AND every ingredient of each named cocktail (spirits + mixers), with guests/hours/budget; not a full bar, no category_splits; the serving mix is applied automatically. If they declined cocktails: build with intent=menu_build without cocktails.';
       } else if (state.pendingMenu) {
         const pm = state.pendingMenu;
-        const got = parseServingMix(message, pm.cats, false);
+        // the model reads the answer WITH the question it answers (rule 11): "mostly wine" to "what will your guests drink most?"
+        const mixQ = 'What will your guests drink most: ' + (pm.labels || pm.cats).join(', ') + '? (e.g. "mostly ' + ((pm.labels || pm.cats)[0]) + '", two of them, or "about even")';
+        const got = await MF.servingMix(message, pm.cats, false, { qa: isQA, context: mixQ });
         // "Equal quantities" of wine, beer AND hard seltzer = a third each: seltzer is carved out of the beer share in the builder,
         // so beer's share is doubled here (Dec 3, DC's email, Foodie For All: "even" gave wine 50% / beer 25% / seltzer 25%).
-        if (got && got.why === 'even' && pm.cats.includes('beer') && /\b(?:hard\s+)?seltzers?\b|\bwhite\s*claw\b|\btruly\b|\bhigh\s*noon\b/i.test(pm.message)) {
+        if (got && got.why === 'even' && pm.cats.includes('beer') && (await MF.flag('hard seltzer asked', pm.message, x => (x.drink_types || []).includes('seltzer'), () => /\b(?:hard\s+)?seltzers?\b|\bwhite\s*claw\b|\btruly\b|\bhigh\s*noon\b/i.test(pm.message), { qa: isQA }))) {
           const n = pm.cats.length + 1, mixE = {}; for (const k of pm.cats) mixE[k] = +((k === 'beer' ? 2 : 1) / n).toFixed(4);
           console.log('[menu] even mix with hard seltzer asked for: ' + mixText(got.mix) + ' -> ' + mixText(mixE) + ' (seltzer takes half of the beer share)');
           got.mix = mixE;
@@ -4229,7 +4256,7 @@ app.post('/chat', async (req, res) => {
           }
           // Cocktails asked for but never named: ask which, in code, before any build (prompt COCKTAIL NAMES gate; the LLM
           // sometimes built a full bar, and the names given next replaced the package with their ingredients — Oct 7).
-          if ((got.mix.spirits || 0) > 0 && cocktailsUnnamed(pm.message + '\n' + message)) {
+          if ((got.mix.spirits || 0) > 0 && (await MF.cocktailsUnnamed(pm.message + '\n' + message, { qa: isQA }))) {
             state.pendingCocktails = { message: pm.message }; saveFlowState();
             console.log('[menu] cocktails requested without names — asking which before building');
             return res.json({ text: COCKTAIL_ASK, response: COCKTAIL_ASK });
@@ -4238,10 +4265,10 @@ app.post('/chat', async (req, res) => {
           // (rachel.js [list-scale]: calculator quantities, left-out categories dropped) — unless it says to
           // keep the quantities. Real case (Sep 30, DC): "take the same ones listed but change the quantities".
           listScaleFor(state, pm.message, message, got);
-          { const dur = durationIn(message); const answerMsg = message;
-            message = (dur && !durationIn(pm.message)) ? pm.message.trimEnd() + ' The event is ' + dur + ' long.' : pm.message;   // inline: a new line made instructions.js read it as a second request (the LLM then built a cocktail list)
+          { const dur = await MF.duration(message, { qa: isQA }), durHeld = await MF.duration(pm.message, { qa: isQA }); const answerMsg = message;   // the model reads the event length (rule 11)
+            message = (dur && !durHeld) ? pm.message.trimEnd() + ' The event is ' + dur + ' long.' : pm.message;   // inline: a new line made instructions.js read it as a second request (the LLM then built a cocktail list)
             msgLower = message.toLowerCase().trim();
-            if (dur && !durationIn(pm.message)) console.log('[menu] event length in the serving-mix answer: ' + JSON.stringify(dur) + ' (' + JSON.stringify(answerMsg).slice(0, 60) + ')'); }
+            if (dur && !durHeld) console.log('[menu] event length in the serving-mix answer: ' + JSON.stringify(dur) + ' (' + JSON.stringify(answerMsg).slice(0, 60) + ')'); }
           // No percentages in this note: given numbers, the LLM put them in category_splits and
           // switched the builder into SPLIT mode (spirits dropped, reviewer blocked the build).
           context.order_change_note = state.eventParams.list_scale
@@ -4252,8 +4279,8 @@ app.post('/chat', async (req, res) => {
           // The event length answered alone is kept on the held request (Nov 18, DC on Slack: "2 hours" to "what will they
           // drink most? And how long is the event?" got the mix question again, then "Even" built without the hours and
           // the model asked "how long is the event?" a second time).
-          const durR = durationIn(message);
-          if (durR && !durationIn(pm.message)) { pm.message = pm.message.trimEnd() + ' The event is ' + durR + ' long.'; console.log('[menu] event length kept from the reply: ' + JSON.stringify(durR) + ' — the mix is still asked'); }
+          const durR = await MF.duration(message, { qa: isQA });
+          if (durR && !(await MF.duration(pm.message, { qa: isQA }))) { pm.message = pm.message.trimEnd() + ' The event is ' + durR + ' long.'; console.log('[menu] event length kept from the reply: ' + JSON.stringify(durR) + ' — the mix is still asked'); }
           saveFlowState();
           console.log('[menu] no serving preference in reply — asking once more: ' + JSON.stringify(message).slice(0, 60));
           const rQ = (durR ? 'Got it — ' + durR + '. ' : '') + 'Just so I get the quantities right — which will your guests drink most: ' + pm.labels.join(', ') + '? You can say "mostly ' + pm.labels[0] + '", name two, or "about even".';
@@ -4264,22 +4291,15 @@ app.post('/chat', async (req, res) => {
           message = pm.message; msgLower = message.toLowerCase().trim();
         }
       } else {
-        let cats = eventDrinkCats(message);
-        // The model reads which kinds of drinks are asked for (fact reader drink_types; Nov 25 staging: "7 cases of White Claw"
-        // made the pattern ask "white or beer?"). Seltzer counts with beer here; stock they already have is never asked about.
-        if (cats) {
-          const dtM = ((await FR.factsFor(message, { qa: isQA }).catch(() => null)) || {}).drink_types;
-          if (Array.isArray(dtM)) {
-            const mapped = [...new Set(dtM.map(t => t === 'seltzer' ? 'beer' : t === 'cocktails' ? 'spirits' : t).filter(t => ['wine', 'beer', 'spirits'].includes(t)))];
-            const order = ['wine', 'beer', 'spirits'].filter(k => mapped.includes(k));
-            if (order.join('+') !== cats.join('+')) { console.log('[menu] drink kinds read by the model: ' + JSON.stringify(dtM) + ' (pattern read ' + cats.join(' + ') + ')'); FR.gap('drink_types', 'disagree', cats, order, frCtx); }
-            // "only beer and wine" under a list that has spirits: the model reads the kinds WANTED (wine + beer); the list's own
-            // kinds stay so the mix sets the rest to 0% and the reply says what was left out (Nov 27, event-list-mix-stated-swap)
-            const subsetOnly = order.length >= 2 && order.every(k => cats.includes(k)) && order.length < cats.length
-              && /\b(?:only|just|no)\b[^.\n]{0,25}\b(?:beer|wine|liquor|spirits|cocktails)\b/i.test(message);
-            if (subsetOnly) console.log('[menu] kept the list\'s kinds ' + cats.join(' + ') + ' — the customer limited them in words (the mix leaves the rest out)');
-            else cats = order.length >= 2 ? order : null;
-          }
+        // The event's drink kinds = the model's reading (fact reader event + drink_types; rule 11). Nov 25 staging: "7 cases of White
+        // Claw" made the pattern ask "white or beer?". Seltzer counts with beer here; stock they already have is never asked about.
+        // "only beer and wine" under a list that has spirits (Nov 27, event-list-mix-stated-swap): the kinds the customer LEFT OUT
+        // (excluded_drink_types) stay in the mix at 0% so the reply says what was left out.
+        let cats = await MF.eventDrinkCats(message, { qa: isQA });
+        if (cats && isCountedList(message)) {
+          const exM = ((await MF.factsOf(message, { qa: isQA })) || {}).excluded_drink_types || [];
+          const withEx = ['wine', 'beer', 'spirits'].filter(k => cats.includes(k) || exM.includes(k));
+          if (withEx.length > cats.length) { console.log('[menu] kept the list\'s kinds ' + withEx.join(' + ') + ' — the customer left out ' + exM.join(', ') + ' in words (the mix sets them to 0%)'); cats = withEx; }
         }
         // Drinks already counted (3+ "2 btls of X" / "Sancerre 5 btls" / "Stella 1 case" lines): a list to price, never the
         // mix question (Nov 11, DC: the iCapital brief was asked "prosecco, beer or spirits?" twice). serving-mix.js.
@@ -4287,15 +4307,16 @@ app.post('/chat', async (req, res) => {
         // only beer and wine.. make it equal" under 10 counted lines): the listed products sized for it (list_scale). The guard
         // had caught these since Nov 11 (Nov 27 nightly: event-list-scaled / -mix-stated-swap / -swap-by-number).
         const SIZE_FOR_EVENT = /\b(?:create|make|build|plan|put together|design)\b[^.\n]{0,30}\b(?:menu|package|bar)\b[^.\n]{0,30}\bfor\s+\d{1,5}\s*(?:people|guests|ppl|persons|attendees)\b|\bchange the quantities\b|\b(?:scale|size)\s+(?:it|this|them|the list|the quantities)\b/i;
-        if (cats && isCountedList(message) && SIZE_FOR_EVENT.test(message)) console.log('[menu] counted list asked to be sized for an event — the mix question / list scale apply: ' + JSON.stringify((message.match(SIZE_FOR_EVENT) || [''])[0]));
+        const sizeForEvent = cats && isCountedList(message) && (await MF.flag('size the list for the event', message, 'size_list_for_event', () => SIZE_FOR_EVENT.test(message), { qa: isQA }));
+        if (sizeForEvent) console.log('[menu] counted list asked to be sized for an event — the mix question / list scale apply: ' + JSON.stringify((message.match(SIZE_FOR_EVENT) || [''])[0]));
         else if (cats && isCountedList(message)) { console.log('[menu] serving-mix question NOT asked — the drinks are already counted (' + countedLines(message).length + ' line(s)): ' + JSON.stringify(countedLines(message).slice(0, 3))); state.eventParams = Object.assign({}, state.eventParams || {}, { serving_mix: null, serving_mix_text: null }); cats = null; }
         if (cats) {
-          const stated = parseServingMix(message, cats, true);
+          const stated = await MF.servingMix(message, cats, true, { qa: isQA });
           state.eventParams = Object.assign({}, state.eventParams || {}, { serving_mix: stated ? JSON.stringify(stated.mix) : null, serving_mix_text: null });   // a new event never inherits an old mix (or its words)
           if (stated) {
             saveFlowState();
             console.log('[menu] serving mix stated in the request (' + stated.why + '): ' + mixText(stated.mix));
-            if ((stated.mix.spirits || 0) > 0 && cocktailsUnnamed(message)) {
+            if ((stated.mix.spirits || 0) > 0 && (await MF.cocktailsUnnamed(message, { qa: isQA }))) {
               state.pendingCocktails = { message }; saveFlowState();
               console.log('[menu] cocktails requested without names — asking which before building');
               return res.json({ text: COCKTAIL_ASK, response: COCKTAIL_ASK });
@@ -4311,15 +4332,20 @@ app.post('/chat', async (req, res) => {
             const said = k => { const mm = own.match(MIX_SYN[k]); return mm ? mm[0].toLowerCase() : (k === 'spirits' ? 'liquor' : k); };
             // Several spirits named ("bourbon, vodka, gin, tequila, rum"): the label is "spirits", never the first one (Nov 10,
             // DC on Claude Code: "what will your guests drink most: wine, beer or bourbon?").
-            let nSpW = 0; try { const spW = require('./event-prefs.js').spiritTypesIn(own); nSpW = ((spW && spW.types) || []).length; } catch (e) {}
-            const labels = cats.map(k => k === 'spirits' ? (/\bcocktails?\b/i.test(message) ? 'cocktails' : /\bmixed drinks?\b/i.test(message) ? 'mixed drinks' : nSpW >= 2 ? 'spirits' : said('spirits')) : said(k));
+            let nSpW = 0; try { const spW = await MF.spiritTypes(own, { qa: isQA }); nSpW = ((spW && spW.types) || []).length; } catch (e) {}
+            const rL = await MF.factsOf(message, { qa: isQA });   // cocktails / mixed drinks asked: the model's reading (rule 11)
+            const askCk = rL ? ((rL.drink_types || []).includes('cocktails') || (rL.cocktails || []).length > 0 || !!rL.cocktails_unnamed) : /\bcocktails?\b/i.test(message);
+            const askMx = rL ? !!rL.mixed_drinks : /\bmixed drinks?\b/i.test(message);
+            const labels = cats.map(k => k === 'spirits' ? (askCk ? 'cocktails' : askMx ? 'mixed drinks' : nSpW >= 2 ? 'spirits' : said('spirits')) : said(k));
             // Hard seltzer asked for rides on the beer share — the question names it (Dec 3: "white or beer?" for "White wines, beer, hard seltzer")
-            { const bi = cats.indexOf('beer'); if (bi >= 0 && /\b(?:hard\s+)?seltzers?\b/i.test(own) && !/seltzer/i.test(labels[bi])) labels[bi] = (/\bbeers?\b/i.test(own) ? labels[bi] + ' & hard seltzer' : 'hard seltzer'); }
+            { const bi = cats.indexOf('beer'), dtL = rL ? (rL.drink_types || []) : null;
+              const selt = dtL ? dtL.includes('seltzer') : /\b(?:hard\s+)?seltzers?\b/i.test(own), beerToo = dtL ? dtL.includes('beer') : /\bbeers?\b/i.test(own);
+              if (bi >= 0 && selt && !/seltzer/i.test(labels[bi])) labels[bi] = (beerToo ? labels[bi] + ' & hard seltzer' : 'hard seltzer'); }
             state.pendingMenu = { message, cats, labels }; saveFlowState();
             console.log('[menu] mixed event (' + cats.join(' + ') + ') with no serving preference — asking what they\'ll drink most');
             const ask = 'Happy to put that together! To get the mix right — what will your guests drink most: ' + labels.slice(0, -1).join(', ') + ' or ' + labels[labels.length - 1] + '? (e.g. "mostly ' + labels[0] + '", "' + labels[0] + ' and ' + labels[1] + '", or "about even")'
             // No event length yet (and none from an earlier build): ask it in the same message — one back-and-forth, not two.
-            const askHours = !durationIn(message) && !(state.eventParams && (state.eventParams.hours || state.eventParams.drinks_per_person));
+            const askHours = !(await MF.duration(message, { qa: isQA })) && !(state.eventParams && (state.eventParams.hours || state.eventParams.drinks_per_person));
             if (askHours) { state.pendingMenu.askedHours = true; saveFlowState(); console.log('[menu] no event length either — asking it with the serving mix'); }
             const askFull = askHours ? ask + '\n\nAnd how long is the event? (e.g. 2 hours)' : ask;
             return res.json({ text: askFull, response: askFull });
@@ -4335,7 +4361,7 @@ app.post('/chat', async (req, res) => {
     // fee block's (below): it reads all of them; this handler took "8%" (the service) as the tip and dropped the rest (Nov 10).
     const feeOthers = (() => { const f = TAXCMD.fees(message) || {}; return Object.keys(f).some(k => !/^tip_/.test(k)) || !!TAXCMD.read(message); })();
     if (feeOthers && /\btip\b/i.test(message)) console.log('[tip] the message sets other fees too — the fee block reads the tip with them: ' + JSON.stringify(String(message).slice(0, 60)));
-    if (state.step === 'ready' && state.orderStep !== 'tip' && !feeOthers && (state.tipAsk || (/\btip\b/i.test(message) && /\b(make|set|change|add|leave|give|remove|no|zero|without|waive|skip|lower|reduce|increase|raise|bump|drop|less|more)\b[^.?!]*\btip\b|\btip\b[^.?!]*\b(to|at|of|is)\s*\$?\d|\btip\b\s*(?:=|:)?\s*\$?\d|\bno tip\b/i.test(message)))) {
+    if (state.step === 'ready' && state.orderStep !== 'tip' && !feeOthers && (state.tipAsk || (await MF.flag('tip set', message, x => !!(x.fees && (x.fees.tip_percent != null || x.fees.tip_amount != null)), () => /\btip\b/i.test(message) && /\b(make|set|change|add|leave|give|remove|no|zero|without|waive|skip|lower|reduce|increase|raise|bump|drop|less|more)\b[^.?!]*\btip\b|\btip\b[^.?!]*\b(to|at|of|is)\s*\$?\d|\btip\b\s*(?:=|:)?\s*\$?\d|\bno tip\b/i.test(message), { qa: isQA })))) {
       const tc = parseTip(message);
       if (tc && tc.ambiguous == null) {
         state.savedTipChoice = tc; state.tipAsk = false;
@@ -4410,7 +4436,7 @@ app.post('/chat', async (req, res) => {
           const rA = 'Before we start — should this order go to ' + bA + state.address + bA + ' again? Reply "yes", or send the new address.';
           return res.json({ text: rA, response: rA });
         }
-      } else if (newOrderAsk && !addrIn && !((/^email-/.test(sessionKey) || (context && context.email_subject)) && EO.isOrderCommand(message) && (() => { try { return JSON.parse(state.lastLineItems || '[]').length > 0; } catch (e) { return false; } })())) {
+      } else if (newOrderAsk && !addrIn && !((/^email-/.test(sessionKey) || (context && context.email_subject)) && (await isOrderCmd(sessionKey, message)) && (() => { try { return JSON.parse(state.lastLineItems || '[]').length > 0; } catch (e) { return false; } })())) {
         // (An email "please create a new order" for the thread's quote is an order command, not a fresh start.)
         let cartN0 = 0; try { cartN0 = JSON.parse(state.lastLineItems || '[]').length; } catch (e) {}
         if (state.placedOrder && !state.placedOrder.resolved) {
@@ -4766,6 +4792,8 @@ app.post('/chat', async (req, res) => {
     } catch (e) { console.log('[original-compare] error (left to the LLM): ' + e.message); }
 
     // ── STATE: ready — pass to Rachel ──────────────────────────────────────
+    // "only 750 mL or above" in THIS message, read by the model (rule 11) — the CTA's stand-in offer never goes smaller
+    state.turnMinBottleMl = isInternalMsgEarly(message) ? 0 : await MF.minBottleMl(message, { qa: isQA });
     console.log('[turn] state.step:', state.step, '| pendingSubstitutes:', JSON.stringify(state.pendingSubstitutes), '| message:', JSON.stringify(message).slice(0,80));
     { const _turnMsg = message; const _json = res.json.bind(res); const _hist0 = sessions[sessionKey], _len0 = (_hist0 || []).length;
       res.json = (payload) => { try { const h = sessions[sessionKey]; recordTurn(sessionKey, _turnMsg, payload && (payload.text || payload.response), h !== _hist0 || (h || []).length !== _len0); } catch (e) {} return _json(payload); }; }
@@ -4882,7 +4910,7 @@ app.post('/chat', async (req, res) => {
         if (over.length && PS.asksForOptions(message)) { console.log('[price-swap] NOT swapped — the customer asked to see alternatives/options (the model lists them)'); over.length = 0; }
         // The price belongs to a replacement the customer names ("replace the Veuve with a prosecco around $30 per bottle"): not a
         // cap on every line (Nov 27 nightly, proposal-edits-first: both wine lines "kept", the Corona change + the PDF lost).
-        if (over.length && /\b(?:replace|swap|switch|instead\s+of|in\s+place\s+of)\b[^.!?\n]{0,80}\b(?:with|for|to)\b[^.!?\n]{0,40}\$\s?\d/i.test(message)) { console.log('[price-swap] NOT swapped — the price is for the replacement the customer named'); over.length = 0; }
+        if (over.length && (await modelDecides('price-swap', sessionKey, message, c => c.ops.some(o => o.op === 'replace' || (o.op === 'add_new' && o.replaces > 0)), () => /\b(?:replace|swap|switch|instead\s+of|in\s+place\s+of)\b[^.!?\n]{0,80}\b(?:with|for|to)\b[^.!?\n]{0,40}\$\s?\d/i.test(message)))) { console.log('[price-swap] NOT swapped — the price is for the replacement the customer named'); over.length = 0; }
         if (over.length) {
           const swaps = [], kept = [];
           for (const i of over) {
@@ -4905,7 +4933,7 @@ app.post('/chat', async (req, res) => {
             state.pendingSubstitutes = []; state.pendingAddOffer = null; state.lastCta = null;
           }
           saveFlowState();
-          const asksProposal = /\b(?:proposal|porposal|propsal|pdf|quote)\b/i.test(message);
+          const asksProposal = await modelDecides('price-swap', sessionKey, message, c => readsIntent(c, 'proposal'), () => /\b(?:proposal|porposal|propsal|pdf|quote)\b/i.test(message));
           if (PS.onlyPriceAsk(message, bpS) && (state.lastProposalUrl || !asksProposal)) {
             let txt = doneTxt + '\n\n' + PS.basketText(sItems);
             if (state.lastProposalUrl && swaps.length) {
@@ -4939,7 +4967,7 @@ app.post('/chat', async (req, res) => {
     // size = kept and said. The rest of the message ("use high west for bourbon") goes on as its own message.
     if (state.step === 'ready' && !state.orderStep && !state.proposalStep && !state.emailReplace && !state.replacingOrder && !isInternalMsgEarly(message)) {
       const BO = require('./bottle-only.js');
-      const wantMl = BO.exactSizeIn(message);
+      const wantMl = isInternalMsgEarly(message) ? 0 : await MF.exactBottleMl(message, { qa: isQA });   // the model reads it (rule 11)
       let itS = []; try { itS = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
       if (wantMl && itS.length) {
         state.bottleSizeOnly = wantMl;
@@ -4977,7 +5005,7 @@ app.post('/chat', async (req, res) => {
         // A proposal the customer already has is regenerated (email quotes stay current, like QUOTE EDITS; any channel when the
         // message asks for it) — Nov 18: the resized basket was only listed, the PDF kept the 1.75 L bottles.
         let pdfS = '';
-        if (!restS && resized.length && state.lastProposalUrl && (/^email-/.test(String(sessionKey || '')) || /\b(?:proposal|pdf|quote|regenerate)\b/i.test(message))) {
+        if (!restS && resized.length && state.lastProposalUrl && (/^email-/.test(String(sessionKey || '')) || (await modelDecides('size-only', sessionKey, message, c => readsIntent(c, 'proposal'), () => /\b(?:proposal|pdf|quote|regenerate)\b/i.test(message))))) {
           try {
             let itP = []; try { itP = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
             const url = await quotePdf(state, itP, String(state.savedClientName || '').trim(), state.savedEventDate || '', 0);
@@ -5087,7 +5115,7 @@ app.post('/chat', async (req, res) => {
         }
         // An "add" of a product Rachel offered as the replacement for a basket line ("For the Jermann Pinot Grigio replacement
         // ... Which would you like for the 6 bottles?") replaces that line (swap-target.js) unless the message says add / also.
-        if (!require('./add-replace.js').ADD_RE.test(message)) for (const o of v.ops) {
+        if (!(await modelDecides('swap-target', sessionKey, message, c => c.ops.some(o => o.op === 'add' || (o.op === 'add_new' && !(o.replaces > 0))) && !c.ops.some(o => o.op === 'replace'), () => require('./add-replace.js').ADD_RE.test(message)))) for (const o of v.ops) {
           if (o.op !== 'add' || !o.product) continue;
           try { const tg = require('./swap-target.js').swapTarget(ctxR.lastReply, ctxR.basket, o.product.name);
             if (tg && tg.index >= 0 && !tg.oneOf && !v.ops.some(x => x.item && nzR(x.item.name) === nzR(tg.name))) { o.op = 'replace'; o.item = ctxR.basket[tg.index]; console.log('[edit-reader] add ' + o.product.name + ' -> REPLACES ' + tg.name + ' (Rachel offered it for ' + JSON.stringify(tg.what) + ')'); }
@@ -5281,7 +5309,7 @@ app.post('/chat', async (req, res) => {
       if (qe && qe.count) { const trQ = await readTurn(sessionKey, message);
         if (trQ && !trQ.ops.length && !readsIntent(trQ, 'edit_basket', 'pick_option')) { console.log('[quote-edits] NOT applied — the model read no basket change (' + trQ.intents.join('+') + '); the patterns read ' + qe.count + ' edit(s)'); qe = null; } }
       // "N bottles/cans, not cases" in a wording quote-edits.js doesn't know: the model's reading (fact-reader.js).
-      if (qe && !(qe.units || []).length && /\b(?:bottles?|cans?)\b/i.test(message) && /\b(?:cases?|packs?)\b/i.test(message)) {
+      if (qe && !(qe.units || []).length) {   // the model's unit corrections, whatever the wording (rule 11)
         const ucM = (((await FR.factsFor(message, { qa: isQA })) || {}).unit_corrections || []).filter(u => u && +u.count > 0);
         if (ucM.length) { qe.units = ucM.map(u => ({ count: +u.count, was: null, about: String(u.product || '').trim() })); qe.count += qe.units.length; FR.gap('unit_corrections', 'missed', null, ucM, frCtx); }
       }
@@ -5324,7 +5352,7 @@ app.post('/chat', async (req, res) => {
         let txt = QE.describe(r, qItems);
         // A change to a placed order (state.emailReplace, DC Oct 28) goes on to place the corrected order, like "create the order".
         const replaceNow = !!state.emailReplace && r.changes.length > 0;
-        const alsoOrder = (EO.isOrderCommand(message) || replaceNow) && !r.ambiguous.length && r.items.length;
+        const alsoOrder = ((await isOrderCmd(sessionKey, message)) || replaceNow) && !r.ambiguous.length && r.items.length;
         if (alsoOrder) { preText = txt.replace(/\n\nReply with any other changes[\s\S]*$/, ''); if (replaceNow) state.emailReplaceReady = true; console.log('[quote-edits] ' + (replaceNow ? 'a change to placed order ' + state.emailReplace + ' — placing the corrected order' : 'the email also asks to create the order — continuing to the email order')); }
         else if (r.changes.length && r.items.length) {
           const subj = String(state.emailSubject || (context && context.email_subject) || '');
@@ -5352,7 +5380,7 @@ app.post('/chat', async (req, res) => {
     // value came from; order-reader.js check() drops what the emails don't say; the code below decides and acts as before.
     let orC = null, orStaff = false;
     if ((/^email-/.test(sessionKey) || (context && context.email_subject)) && !state.orderStep && !state.proposalStep && !isInternalMsgEarly(message)
-        && (state.emailOrder || state.emailReplace || EO.isOrderCommand(message) || /\b(?:order|book|payment|link|go ahead|place it|confirm|deliver(?:y|ed)?|name|phone|email|time)\b/i.test(message))) {
+        && (state.emailOrder || state.emailReplace || (await modelDecides('email-order', sessionKey, message, c => readsIntent(c, 'place_order', 'confirm_yes', 'order_details', 'answer'), () => EO.isOrderCommand(message) || /\b(?:order|book|payment|link|go ahead|place it|confirm|deliver(?:y|ed)?|name|phone|email|time)\b/i.test(message))))) {
       let nItO = 0; try { nItO = JSON.parse(state.lastLineItems || '[]').length; } catch (e) {}
       if (nItO || state.emailOrder || state.emailReplace) {
         const earlierO = threadPriorTexts(sessionKey);
@@ -5369,9 +5397,9 @@ app.post('/chat', async (req, res) => {
       }
     }
     const orPlace = !!(orC && orC.intent === 'place_order');
-    const orYes = !!(state.emailOrder && state.emailOrder.confirm_delivery && ((orC && orC.intent === 'confirm_yes') || /^\W*(?:yes|yep|yeah|correct|confirmed?|that'?s (?:right|correct)|looks good|go ahead)\b/i.test(message)));
+    const orYes = !!(state.emailOrder && state.emailOrder.confirm_delivery && (orC ? orC.intent === 'confirm_yes' : /^\W*(?:yes|yep|yeah|correct|confirmed?|that'?s (?:right|correct)|looks good|go ahead)\b/i.test(message)));   // the order reader decides; the words only with no reading
     if ((/^email-/.test(sessionKey) || (context && context.email_subject)) && !state.orderStep && !state.proposalStep
-        && (EO.isOrderCommand(message) || state.emailOrder || orPlace)) {
+        && ((await isOrderCmd(sessionKey, message)) || state.emailOrder || orPlace)) {
       let oItems = []; try { oItems = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
       // A change to a placed order (restored above): details are applied here and placed; an item change only when the quote
       // edits applied it in code this turn — else the LLM makes it and the customer says "place the order" (never blind).
@@ -5380,7 +5408,7 @@ app.post('/chat', async (req, res) => {
       const replaceReady = !!state.emailReplace && (!itemChR || !!state.emailReplaceReady || (state.codeDoneThisTurn || []).some(d => !/^(?:not in the quote|several lines)/.test(d)));
       state.emailReplaceReady = null;
       if (state.emailReplace && !replaceReady && !state.replyNote) { state.replyNote = 'When this looks right, reply "place the order" and I\'ll create the updated order (it replaces order #' + state.emailReplace + ') with a new Payment Link.'; console.log('[order-change] email: item change left to the LLM — the replacement waits for "place the order"'); }
-      const cmd = EO.isOrderCommand(message) || replaceReady || orPlace || orYes, poE = state.placedOrder;
+      const cmd = (await isOrderCmd(sessionKey, message)) || replaceReady || orPlace || orYes, poE = state.placedOrder;
       const x = EO.extract(message, { name: context && context.user_name, email }, new Date());
       // The model's reading of THIS email first; the patterns' values only where the model read nothing (logged when they differ).
       // A delivery time the patterns read while the model read none is dropped ("Create the order now" booked 7 PM ET, Nov 14).
@@ -5403,12 +5431,14 @@ app.post('/chat', async (req, res) => {
           x.when = ''; x.date = ''; x.time = '';
         }
         if (N.zone && !x.when && !x.time) x.zone = N.zone.value;
-        for (const nc of orC.notCustomer) if (!EO.notCustomer(message).includes(nc)) x.notCustomer = (x.notCustomer || []).concat(nc);
+        // every name the order reader says is not the customer (rule 11) — not only the ones the old pattern missed (with the pattern
+        // gone from the remember step below, a name both found was dropped: Dec 5 staging email-order-not-the-poc)
+        for (const nc of orC.notCustomer) if (!(x.notCustomer || []).includes(nc)) x.notCustomer = (x.notCustomer || []).concat(nc);
         if (diff.length) FR.gap('email_order', 'disagree', null, diff, frCtx);
       }
       // A bare "2pm" answers the time question; a bare "ET" / "Pacific" answers the time-zone question (DC, Oct 5).
       const eoQ = state.emailOrder || {};
-      const zoneAnswer = !!((eoQ.pending_when || eoQ.awaiting_zone) && String(message).trim().length <= 120 && (explicitZoneIn(message) || /^\s*(?:yes|yeah|yep|yup|correct|right|that'?s (?:right|correct|it))\b[\s.!]*$/i.test(String(message).split('\n')[0])));
+      const zoneAnswer = !!((eoQ.pending_when || eoQ.awaiting_zone) && String(message).trim().length <= 120 && (explicitZoneIn(message) || (await modelDecides('email-order', sessionKey, message, READ_YES, () => /^\s*(?:yes|yeah|yep|yup|correct|right|that'?s (?:right|correct|it))\b[\s.!]*$/i.test(String(message).split('\n')[0])))));
       // Waiting on contact details and the code read none: the model's reading (fact-reader contact) fills what it states.
       // Real (Nov 14, DC): "First and last Name: Diana Maranzano" was read by nothing; the turn went to the model, whose
       // place_order was refused, and it told DC "The system will create the order ... shortly" — nothing was placed.
@@ -5428,7 +5458,7 @@ app.post('/chat', async (req, res) => {
       }
       // The model's own place_order is refused in an email thread (rachel.js): its reply is never the answer — the code
       // asks for exactly what is missing (it said the order "will be created shortly" when nothing was placed).
-      if (state.emailOrder || EO.isOrderCommand(message)) {
+      if (state.emailOrder || (await isOrderCmd(sessionKey, message))) {
         const _jO = res.json.bind(res);
         res.json = (payload) => {
           try {
@@ -5473,7 +5503,7 @@ app.post('/chat', async (req, res) => {
         const od = Object.assign({}, state.emailOrder || {});
         // "Mara is not the customer" (DC, Oct 3) is remembered for the thread, and the on-site contact's first name never
         // replaces a full customer name already given.
-        for (const nm of EO.notCustomer(message).concat(x.notCustomer || [])) if (!(od.not_customer || []).includes(nm)) { od.not_customer = (od.not_customer || []).concat(nm); console.log('[email-order] ' + JSON.stringify(nm) + ' is not the customer (said in the email)'); }
+        for (const nm of (orC ? [] : EO.notCustomer(message)).concat(x.notCustomer || []))   /* the order reader's names (x.notCustomer) when it read the email; the pattern only without (rule 11) */ if (!(od.not_customer || []).includes(nm)) { od.not_customer = (od.not_customer || []).concat(nm); console.log('[email-order] ' + JSON.stringify(nm) + ' is not the customer (said in the email)'); }
         const notC = n => (od.not_customer || []).some(b => String(n || '').toLowerCase().split(/\s+/)[0] === b.toLowerCase());
         if (notC(od.name)) { console.log('[email-order] dropped ' + JSON.stringify(od.name) + ' as the customer name (not the customer)'); od.name = ''; }
         if (x.name && (notC(x.name) || (x.source === 'contact in the email' && String(od.name || '').trim().split(/\s+/).length >= 2 && x.name.trim().split(/\s+/).length < 2))) {
@@ -5559,7 +5589,7 @@ app.post('/chat', async (req, res) => {
         }
         // The zone: stated in this email ("times in PST please"), or — when Rachel asked for it — a short answer ("ET").
         { const zE = zoneStatedIn(message) || ((od.pending_when || od.awaiting_zone) && String(message).trim().length <= 120 ? explicitZoneIn(message) : '')
-            || ((od.pending_when || od.awaiting_zone) && /^\s*(?:yes|yeah|yep|yup|correct|right|that'?s (?:right|correct|it))\b[\s.!]*$/i.test(String(message).split('\n')[0]) ? zoneForAddress(state.address) : '');   // "yes" = the delivery address's zone
+            || ((od.pending_when || od.awaiting_zone) && (await modelDecides('email-order', sessionKey, message, READ_YES, () => /^\s*(?:yes|yeah|yep|yup|correct|right|that'?s (?:right|correct|it))\b[\s.!]*$/i.test(String(message).split('\n')[0]))) ? zoneForAddress(state.address) : '');   // "yes" = the delivery address's zone
           if (zE) { od.cust_zone = zE; state.custZone = zE; od.awaiting_zone = false; } else if (!od.cust_zone && state.custZone) od.cust_zone = state.custZone; }
         // A time Rachel held while asking the zone, now answered.
         if (!whenPhrase && od.pending_when && od.cust_zone) { whenPhrase = od.pending_when; whenSrc = 'held'; console.log('[email-order] zone answered (' + od.cust_zone + ') — the held time ' + JSON.stringify(od.pending_when) + ' is checked in it'); }
@@ -5903,10 +5933,10 @@ app.post('/chat', async (req, res) => {
             return res.json({ text: rH, response: rH });
           }
           console.log('[cta] ' + lc.id + ' accepted but the add failed (' + ((r && r.error) || '?') + ') — falling through');
-        } else if ((lc.id === 'basket.offer_checkout' || lc.id === 'proposal.offer_order') && !/\bplace\b.*\border\b/i.test(message)) {
+        } else if ((lc.id === 'basket.offer_checkout' || lc.id === 'proposal.offer_order') && !(trCta ? readsIntent(trCta, 'place_order') : /\bplace\b.*\border\b/i.test(message))) {
           console.log('[cta] ' + lc.id + ' accepted -> continuing as "place the order"');
           message = 'place the order'; msgLower = message; codeMessage(sessionKey, message, ['place_order', 'confirm_yes']);
-        } else if (lc.id === 'basket.offer_proposal' && !/\b(proposal|pdf|quote)\b/i.test(message)) {
+        } else if (lc.id === 'basket.offer_proposal' && !(trCta ? readsIntent(trCta, 'proposal') : /\b(proposal|pdf|quote)\b/i.test(message))) {
           console.log('[cta] ' + lc.id + ' accepted -> continuing as a proposal request');
           message = 'generate a PDF proposal'; msgLower = message.toLowerCase(); codeMessage(sessionKey, message, ['proposal']);
         }
@@ -5968,7 +5998,7 @@ app.post('/chat', async (req, res) => {
       // (Oct 4, Foodie For All: BJ paid and asked to change the recipient — Rachel re-sent the link and asked reopen/new.)
       // DC (Oct 4): ANY change to a placed order — paid or not, items or delivery details — goes to bevvi-support the same
       // way; Rachel no longer offers to reopen it (that placed a second order). Only "a new / separate order" starts fresh.
-      const wantsNewOrder = /\b(?:new|separate|another|different|second) order\b|\bstart (?:a )?(?:new|fresh|over)\b/i.test(message);
+      const wantsNewOrder = await modelDecides('order-change', sessionKey, message, c => readsIntent(c, 'new_order') && !(c.placed_order && c.placed_order.refers && c.placed_order.change !== 'none'), () => /\b(?:new|separate|another|different|second) order\b|\bstart (?:a )?(?:new|fresh|over)\b/i.test(message));
       if (wantsNewOrder && cartN === 0 && !po.awaitingReopen) {
         po.resolved = true; saveFlowState();
         console.log('[order] customer asked for a new order; ' + po.order_id + ' left as placed: ' + JSON.stringify(message).slice(0, 80));
@@ -5985,10 +6015,10 @@ app.post('/chat', async (req, res) => {
       else if (!namesOrder) {
         const fieldN = String(message).split('\n').filter(l => /^\s*(?:[-•*]\s*)?[A-Za-z][A-Za-z /&]{1,30}:\s*\S/.test(l)).length;
         newReq = po.carriedOver ? 'a new chat since it was placed' : fieldN >= 3 ? 'a brief (' + fieldN + ' field lines)' : /^\s*client\s*(?:name)?\s*:/im.test(message) ? 'a "Client:" line'
-          : isCountedList(message) ? 'a counted list' : /\b(?:proposal|quote)\b/i.test(message) ? 'about a proposal / quote' : '';
+          : isCountedList(message) ? 'a counted list' : (await modelDecides('order-change', sessionKey, message, c => readsIntent(c, 'proposal'), () => /\b(?:proposal|quote)\b/i.test(message))) ? 'about a proposal / quote' : '';
       }
       const mayReopen = !newReq;
-      if (!mayReopen && cartN === 0 && !po.resolved && (prO.kind || prO.change)) console.log('[order-change] placed order ' + po.order_id + ' NOT reopened — the message does not name it and is ' + newReq + ': ' + JSON.stringify(message).slice(0, 80));
+      if (!mayReopen && cartN === 0 && !po.resolved && (prO.kind || prO.change || prO.pattChange)) console.log('[order-change] placed order ' + po.order_id + ' NOT reopened — the message does not name it and is ' + newReq + ': ' + JSON.stringify(message).slice(0, 80));
       let pom = mayReopen && cartN === 0 && !po.resolved ? prO.kind : null;
       if (!pom && mayReopen && cartN === 0 && !po.resolved && !wantsNewOrder && prO.change) pom = po.paid_reported ? 'paid_items' : 'items';
       if (pom) {
@@ -6042,8 +6072,9 @@ app.post('/chat', async (req, res) => {
         }   // end support path (a cancel, or nothing to rebuild)
       }
       if (po.awaitingReopen) {
-        const wantsNew = /^(no|nope|nah|2|new|separate|fresh)\b/.test(msgLower) || /\b(new|separate|another|different) order\b|\bstart (a )?(new|fresh|over)\b/.test(msgLower);
-        const wantsReopen = !wantsNew && (/^(yes|yeah|yep|yup|sure|ok|okay|please|1|reopen|re-open|go ahead)\b/.test(msgLower) || /\b(re-?open|change (it|that|the order)|modify|edit (it|the order)|update (it|the order))\b/.test(msgLower));
+        // "1" / "2" = the options as numbered; every other wording is the model's reading (rule 11)
+        const wantsNew = /^\s*2\s*$/.test(msgLower) || (await modelDecides('reopen', sessionKey, message, c => readsIntent(c, 'new_order') || READ_NO(c), () => /^(no|nope|nah|new|separate|fresh)\b/.test(msgLower) || /\b(new|separate|another|different) order\b|\bstart (a )?(new|fresh|over)\b/.test(msgLower)));
+        const wantsReopen = !wantsNew && (/^\s*1\s*$/.test(msgLower) || (await modelDecides('reopen', sessionKey, message, c => READ_YES(c) || readsIntent(c, 'edit_basket', 'order_details'), () => /^(yes|yeah|yep|yup|sure|ok|okay|please|reopen|re-open|go ahead)\b/.test(msgLower) || /\b(re-?open|change (it|that|the order)|modify|edit (it|the order)|update (it|the order))\b/.test(msgLower))));
         if (wantsReopen) {
           state.lastLineItems = po.line_items; po.reopened = true; po.resolved = true; po.awaitingReopen = false;
           console.log('[order] reopened ' + po.order_id + ' at customer request — basket restored; replaying: ' + JSON.stringify(po.heldMessage).slice(0, 80));
@@ -6116,11 +6147,20 @@ app.post('/chat', async (req, res) => {
     // 'just the total', 'tax exempt') are captured here and injected into the generate call
     // deterministically — the proposal flow asks client/date first, and by the time the
     // tool call is built the LLM had lost the modifier (real bug: subtotals still shown).
-    if (/\b(proposal|pdf|quote)\b/i.test(message)) {
+    // How the PDF shows prices — the model's reading (fact reader proposal_options / fees.tax_exempt; rule 11). The patterns
+    // only when there is no reading.
+    if (!isInternalMsg && (await MF.flag('proposal options', message, x => !!(x.proposal_options && (x.proposal_options.hide_subtotals || x.proposal_options.totals_only)) || !!(x.fees && x.fees.tax_exempt), () => /\b(proposal|pdf|quote)\b/i.test(message) && (/\b(without|no|drop|hide|skip|remove)\b[^.]{0,30}\bsub-?totals?\b/i.test(message) || /\bsub-?totals?\b[^.]{0,20}\b(off|out|removed|hidden)\b/i.test(message) || /\b(just|only)\s+(the\s+)?(grand\s+)?total\b|\btotals?\s+only\b|\bno\s+(fee\s+)?breakdown\b|\bwithout\s+(the\s+)?(fee\s+)?breakdown\b|\b(don'?t|do not)\s+show\s+(the\s+)?(tax|tip|service|fees)\b/i.test(message) || /\btax[- ]?exempt\b|\bno\s+(sales\s+)?tax\b|\bset\s+tax\s+to\s+(0|zero)\b/i.test(message)), { qa: isQA }))) {
       const po = Object.assign({}, state.proposalOpts || {});
-      if (/\b(without|no|drop|hide|skip|remove)\b[^.]{0,30}\bsub-?totals?\b/i.test(message) || /\bsub-?totals?\b[^.]{0,20}\b(off|out|removed|hidden)\b/i.test(message)) po.hide_subtotals = true;
-      if (/\b(just|only)\s+(the\s+)?(grand\s+)?total\b|\btotals?\s+only\b|\bno\s+(fee\s+)?breakdown\b|\bwithout\s+(the\s+)?(fee\s+)?breakdown\b|\b(don'?t|do not)\s+show\s+(the\s+)?(tax|tip|service|fees)\b/i.test(message)) po.totals_only = true;
-      if (/\btax[- ]?exempt\b|\bno\s+(sales\s+)?tax\b|\bset\s+tax\s+to\s+(0|zero)\b/i.test(message)) po.tax_exempt = true;
+      const rPO = await MF.factsOf(message, { qa: isQA });
+      if (rPO) {
+        if (rPO.proposal_options && rPO.proposal_options.hide_subtotals) po.hide_subtotals = true;
+        if (rPO.proposal_options && rPO.proposal_options.totals_only) po.totals_only = true;
+        if (rPO.fees && rPO.fees.tax_exempt) po.tax_exempt = true;
+      } else {
+        if (/\b(without|no|drop|hide|skip|remove)\b[^.]{0,30}\bsub-?totals?\b/i.test(message) || /\bsub-?totals?\b[^.]{0,20}\b(off|out|removed|hidden)\b/i.test(message)) po.hide_subtotals = true;
+        if (/\b(just|only)\s+(the\s+)?(grand\s+)?total\b|\btotals?\s+only\b|\bno\s+(fee\s+)?breakdown\b|\bwithout\s+(the\s+)?(fee\s+)?breakdown\b|\b(don'?t|do not)\s+show\s+(the\s+)?(tax|tip|service|fees)\b/i.test(message)) po.totals_only = true;
+        if (/\btax[- ]?exempt\b|\bno\s+(sales\s+)?tax\b|\bset\s+tax\s+to\s+(0|zero)\b/i.test(message)) po.tax_exempt = true;
+      }
       if (Object.keys(po).length) { state.proposalOpts = po; state.eventParams = Object.assign({}, state.eventParams || {}, { proposalOpts: po }); saveFlowState(); console.log('[proposal] options captured:', JSON.stringify(po)); }
     }
     // STOCK PICK (stock.js, DC Nov 14): the reply said "<product>: the store has only N ... Similar, with M in stock: 1. ... Reply
@@ -6182,7 +6222,7 @@ app.post('/chat', async (req, res) => {
       const off = state.pendingAddOffer; state.pendingAddOffer = null; saveFlowState();
       const NW = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, 'a dozen': 12, dozen: 12 };
       const qm = msgLower.trim().replace(/[.!]+$/, '').match(/^(?:(?:yes|yeah|yep|sure|ok(?:ay)?|please)[,!\s]+)?(?:(?:add|get|give me|i'?ll take|make it|let'?s do|lets do)\s+)?(\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten|twelve|a dozen|dozen)(?:\s*x)?(?:\s+(?:bottles?|of (?:them|it|those)))?(?:\s+please)?$/);
-      const yes = /^\s*(yes|yes please|yeah|yep|sure|ok|okay|please|do it|do that|add it|go ahead|absolutely|sounds good)\b/i.test(message);
+      const yes = await modelDecides('add-offer', sessionKey, message, READ_YES, () => /^\s*(yes|yes please|yeah|yep|sure|ok|okay|please|do it|do that|add it|go ahead|absolutely|sounds good)\b/i.test(message));
       // An offer held from a search result whose product the LLM already put in the basket that turn: never added twice.
       let inBasketAlready = false;
       if (off.fromSearch) { try { const nzB = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); inBasketAlready = JSON.parse(state.lastLineItems || '[]').some(x => nzB(x.name) === nzB(off.name)); } catch (e) {} }
@@ -6203,7 +6243,7 @@ app.post('/chat', async (req, res) => {
         // Rachel's offer said she would regenerate the proposal ("Want me to swap X out for Y and regenerate the proposal?"),
         // or the customer asks for it now: the PDF is made from the changed basket in this reply.
         const lastRA = String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || '');
-        const regenA = !!state.lastProposalUrl && (/\b(?:re-?generate|update|re-?send|send)\b[^?\n]{0,30}\b(?:proposal|pdf|quote)\b[^\n]*\?/i.test(lastRA) || /\b(?:proposal|pdf|quote)\b/i.test(message));
+        const regenA = !!state.lastProposalUrl && (/\b(?:re-?generate|update|re-?send|send)\b[^?\n]{0,30}\b(?:proposal|pdf|quote)\b[^\n]*\?/i.test(lastRA) || (await modelDecides('add-offer', sessionKey, message, c => readsIntent(c, 'proposal'), () => /\b(?:proposal|pdf|quote)\b/i.test(message))));
         async function pdfLineA() {
           if (!regenA) return '';
           try {
@@ -6247,7 +6287,7 @@ app.post('/chat', async (req, res) => {
     }
     // "WHY N DRINKS PER PERSON?" — answered in code with the package's why sentence (package-facts.js, DC Oct 21: the
     // Voiceflow agent pastes why_drinks_statement verbatim and nothing else; never a "standard rate" or "sized to budget").
-    if (state.eventFacts && !state.orderStep && !state.proposalStep && !isInternalMsg && /\bwhy\b[^.?!\n]{0,80}\b(drinks?|servings?|so much|so many)\b/i.test(message)) {
+    if (state.eventFacts && !state.orderStep && !state.proposalStep && !isInternalMsg && (await modelDecides('why-drinks', sessionKey, message, c => c.asks.why_drinks, () => /\bwhy\b[^.?!\n]{0,80}\b(drinks?|servings?|so much|so many)\b/i.test(message)))) {
       let itW = []; try { itW = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
       const efW = state.eventFacts, fW = itW.length ? require('./package-facts.js').packageFacts(itW, { guests: efW.guests, hours: efW.hours, drinksPerPerson: efW.dpp, targetDrinks: efW.target }) : {};
       const rW = fW.why_drinks_statement || efW.why;
@@ -6272,7 +6312,7 @@ app.post('/chat', async (req, res) => {
         } else console.log('[staff-quote] alert already sent this conversation — reply only');
         const rS = SQ.reply(sq.word);
         const rest = String(message).replace(/[^.?!\n]*\b(bartend\w*|bar[- ]?tenders?|mixologists?|sommeliers?|bar[- ]?staff)\b[^.?!\n]*[.?!]?/ig, ' ').trim();
-        const drinksAsk = /\b(\d+\s*(?:guests|people|persons|ppl|attendees)|wine|beer|spirits|liquor|cocktails?|package|menu|quote|proposal|budget|\$\s*\d)\b/i.test(rest);
+        const drinksAsk = await modelDecides('staff-quote', sessionKey, message, c => readsIntent(c, 'event_request', 'product_list', 'proposal', 'search', 'edit_basket', 'pick_option'), () => /\b(\d+\s*(?:guests|people|persons|ppl|attendees)|wine|beer|spirits|liquor|cocktails?|package|menu|quote|proposal|budget|\$\s*\d)\b/i.test(rest));
         if (!drinksAsk) { recordTurn(sessionKey, message, rS, false); return res.json({ text: rS, response: rS }); }
         state.replyLead = rS; saveFlowState();
         console.log('[staff-quote] the message also asks for drinks — handled as usual, the alert line leads the reply');
@@ -6307,7 +6347,7 @@ app.post('/chat', async (req, res) => {
     // other message ("estimated price") is classified as usual and the question dropped (F-0332, Nov 28 nightly: the classifier
     // was skipped, the change dropped below and the model wrote its own estimate with no grand total).
     if (state.pendingQtyChange && !state.orderStep && !state.proposalStep && !isInternalMsg
-        && !/\b(add|more|extra|another|on top|plus|change|chnage|yes|yeah|yep|sure|ok|okay|make|set|update|replace|that)\b/.test(String(message || '').toLowerCase())) {
+        && !(await modelDecides('qty-change', sessionKey, message, c => READ_YES(c) || c.ops.some(o => ['add', 'add_new', 'set_qty', 'replace'].includes(o.op)) || readsIntent(c, 'answer'), () => /\b(add|more|extra|another|on top|plus|change|chnage|yes|yeah|yep|sure|ok|okay|make|set|update|replace|that)\b/.test(String(message || '').toLowerCase())))) {
       console.log('[qty-change] pending change for ' + state.pendingQtyChange.name + ' dropped — ' + JSON.stringify(String(message).slice(0, 60)) + ' is not a change/add answer — classified');
       state.pendingQtyChange = null; saveFlowState();
     }
@@ -6375,8 +6415,7 @@ app.post('/chat', async (req, res) => {
     // total first." was routed show_basket (0.72) and the old basket was shown, unchanged.
     // A plain proposal ask is the proposal flow's, never show_basket (Nov 25 staging: "create the proposal" -> show_basket 0.72,
     // the basket came back and no PDF)
-    if (clsIntent === 'show_basket' && (((await FR.factsFor(message, { qa: isQA }).catch(() => null)) || {}).proposal_request)) { console.log('[classify] show_basket NOT routed — the model read a proposal request'); clsIntent = null; clsRef = ''; }
-    if (clsIntent === 'show_basket' && /\b(?:generate|create|make|send|build|prepare|draft|redo|regenerate)\b[^.?!\n]{0,24}?\b(?:proposal|porposal|propsal|pdf|quote)\b|^\W*(?:the\s+|a\s+)?(?:proposal|pdf)(?:\s+please)?\W*$/i.test(message) && !/\b(?:show|see|view|list|what'?s in)\b|\b(?:no|not|don'?t)\b[^.?!\n]{0,15}\b(?:proposal|pdf)\b/i.test(message)) { console.log('[classify] show_basket NOT routed — the message asks for a proposal'); clsIntent = null; clsRef = ''; }
+    if (clsIntent === 'show_basket' && (await MF.flag('proposal ask', message, 'proposal_request', () => /\b(?:generate|create|make|send|build|prepare|draft|redo|regenerate)\b[^.?!\n]{0,24}?\b(?:proposal|porposal|propsal|pdf|quote)\b|^\W*(?:the\s+|a\s+)?(?:proposal|pdf)(?:\s+please)?\W*$/i.test(message) && !/\b(?:show|see|view|list|what'?s in)\b|\b(?:no|not|don'?t)\b[^.?!\n]{0,15}\b(?:proposal|pdf)\b/i.test(message), { qa: isQA }))) { console.log('[classify] show_basket NOT routed — a proposal request'); clsIntent = null; clsRef = ''; }
     {
       const trL = await readTurn(sessionKey, message);
       const isList = trL ? readsIntent(trL, 'product_list') : !!OW.listItems(message, { emptyBasket: cartEmpty(state) });
@@ -6452,7 +6491,7 @@ app.post('/chat', async (req, res) => {
       events.action('showed_basket');
       // "what's the per person cost now" routed here: the basket reply also gives the per-person figure, from its own grand
       // total (Nov 10, DC on Claude Code: the basket came back and the per-person question was never answered).
-      if (/\bper[- ]?(?:person|peson|preson|guest|head)\b|\beach (?:person|guest)\b|\ba (?:person|head)\b/i.test(message)) {
+      if (await modelDecides('per-person', sessionKey, message, c => c.asks.per_person_cost, () => /\bper[- ]?(?:person|peson|preson|guest|head)\b|\beach (?:person|guest)\b|\ba (?:person|head)\b/i.test(message))) {
         const gPP = parseInt((state.eventParams || {}).guests || (state.eventFacts || {}).guests, 10);
         const _jPP = res.json.bind(res);
         res.json = (payload) => {
@@ -6481,7 +6520,7 @@ app.post('/chat', async (req, res) => {
           const isList = /^\s*1[\.\)]\s/m.test(lastR);
           // Never when the customer names the basket: "show my basket" after Rachel quoted one
           // product got that product's estimate plus 'say "show my basket"' (Sep 29 QA).
-          const asksBasket = /\b(basket|cart|my order|order so far)\b/i.test(message);
+          const asksBasket = await modelDecides('show-basket', sessionKey, message, c => c.asks.basket, () => /\b(basket|cart|my order|order so far)\b/i.test(message));
           if (one && !isList && !asksBasket && !items.some(it => nk(it.name).indexOf(nk(one[1]).slice(0, 12)) >= 0)) {
             const pp = parseFloat(one[3].replace(/,/g, '')) || 0;
             const E1 = estimateFor(state, pp), tax1 = E1.tax, svc1 = E1.svc, tip1 = E1.tip, tipL1 = E1.tipL, del1 = E1.del, g1 = E1.grand;
@@ -6714,7 +6753,7 @@ app.post('/chat', async (req, res) => {
             // A stated quantity with set-wording IS the change. Real bug (Sep 29, Slack): "no make it to 5
             // bottles of Mount Gay Black Barrel" got "already in your order (4 bottles). Want to change the
             // quantity?", and the answer "change the quantity" then lost the 5 entirely.
-            const setWords = /\b(make|change|chnage|update|set|bump|increase|decrease|reduce|instead|total|should be)\b|\bto\s+\d/i.test(message);
+            const setWords = await modelDecides('add-item', sessionKey, message, c => c.ops.some(o => o.op === 'set_qty'), () => /\b(make|change|chnage|update|set|bump|increase|decrease|reduce|instead|total|should be)\b|\bto\s+\d/i.test(message));   // a new total, not more (the model reads it)
             if (clsQty > 0 && clsQty !== q0 && setWords) {
               try { const it = JSON.parse(state.lastLineItems || '[]'); const row = it.find(x => nz(x.name) === nz(same.name)); if (row) { row.qty = clsQty; row.quantity = clsQty; row.qty_confirmed = true; state.lastLineItems = JSON.stringify(it); } } catch (e) {}
               saveFlowState();
@@ -6866,7 +6905,7 @@ app.post('/chat', async (req, res) => {
     // the classifier's network call failed, the retry labeled "Instead of Bacardi – replace with a higher
     // end whiskey / Don Julio and Casamigos" change_instructions (0.75) and the basket's product names were
     // saved as the driver instructions. A label the message doesn't support is dropped, not acted on.
-    if (clsIntent === 'change_instructions' && !/\b(instructions?|notes?|driver|deliver(?:y|ing)?|door(?:man)?|buzz(?:er)?|lobby|concierge|front desk|reception|leave (?:it|them|the)|gate|code|floor|suite|apt|apartment|unit|loading dock|call (?:me|when|on arrival)|text (?:me|when)|ring|knock|security|mailroom)\b/i.test(message)) {
+    if (clsIntent === 'change_instructions' && !(await modelDecides('order', sessionKey, message, c => c.details_kind === 'instructions', () => /\b(instructions?|notes?|driver|deliver(?:y|ing)?|door(?:man)?|buzz(?:er)?|lobby|concierge|front desk|reception|leave (?:it|them|the)|gate|code|floor|suite|apt|apartment|unit|loading dock|call (?:me|when|on arrival)|text (?:me|when)|ring|knock|security|mailroom)\b/i.test(message)))) {
       console.log('[order] change_instructions label ignored — no delivery-instruction words in the message: ' + JSON.stringify(message.slice(0, 80)));
       clsIntent = null;
     }
@@ -6877,7 +6916,7 @@ app.post('/chat', async (req, res) => {
     // Nor a drinks list / basket edit that merely mentions a note (Nov 13, DC on Slack: "2 x Red wine around $30 ...\n1 x Corona
     // ... Change Corona Light to 1 case ... Add the note '40 guests ...'" was saved whole as the driver's instructions, twice).
     const instrListEdit = isCountedList(message) || require('./proposal-edits.js').editsIn(message.replace(/\badd (?:the |a )?notes?\b[^.\n]*/gi, '')).length > 0;
-    const instrFallback = /\b(instruction|instructions|note|notes|tell the driver|for the driver)\b/i.test(message) && /\b(change|update|set|add|make it|use)\b/i.test(message) && !instrListEdit;
+    const instrFallback = !instrListEdit && (await modelDecides('order', sessionKey, message, c => c.details_kind === 'instructions', () => /\b(instruction|instructions|note|notes|tell the driver|for the driver)\b/i.test(message) && /\b(change|update|set|add|make it|use)\b/i.test(message)));
     if (instrListEdit && /\b(instruction|instructions|note|notes)\b/i.test(message) && clsIntent !== 'change_instructions') console.log('[order] instructions word fallback NOT applied — the message is a drinks list / basket change: ' + JSON.stringify(message.slice(0, 80)));
     if (instrFallback && clsIntent !== 'change_instructions' && ((clsSeen && clsSeen.intent !== 'change_instructions' && clsSeen.confidence >= 0.8) || briefFields >= 3)) {
       console.log('[order] instructions word fallback NOT applied — ' + (briefFields >= 3 ? 'an event brief (' + briefFields + ' field lines)' : 'classifier says ' + clsSeen.intent + ' ' + clsSeen.confidence.toFixed(2)) + ': ' + JSON.stringify(message.slice(0, 80)));
@@ -6898,18 +6937,27 @@ app.post('/chat', async (req, res) => {
     // bella@eterrakitchen.com"; the forward's revised quantities were never applied).
     const ownContactText = String(message).split(/^\s*-{2,}\s*Forwarded message\s*-{2,}|^\s*On .{5,120}wrote:\s*$/im)[0]
       .split('\n').filter(l => !/^\s*\*?(?:from|to|cc|bcc|date|sent|subject)\s*:/i.test(l)).join('\n');
-    const contactWords = /\b(?:change|update|use|switch|correct|fix|set)\b[^.?!\n]{0,25}\b(?:phone|number|email|e-mail|name)\b|\b(?:phone|number|email|e-mail|name)\b[^.?!\n]{0,25}\b(?:should be|is now|to|instead)\b/i.test(ownContactText);
-    if (!state.orderStep && !state.proposalStep && clsIntent !== 'change_contact' && /\b(phone|number|email|e-mail|name)\b/i.test(message) && /\b(change|update|use|switch|correct|fix|set)\b/i.test(message) && !contactWords)
-      console.log('[order] contact change word fallback NOT applied — no change wording next to a contact word in the customer\'s own text: ' + JSON.stringify(message.slice(0, 80)));
+    const contactWords = await modelDecides('order', sessionKey, message, c => c.details_kind === 'contact' && !readsIntent(c, 'product_list', 'event_request', 'proposal'), () => /\b(?:change|update|use|switch|correct|fix|set)\b[^.?!\n]{0,25}\b(?:phone|number|email|e-mail|name)\b|\b(?:phone|number|email|e-mail|name)\b[^.?!\n]{0,25}\b(?:should be|is now|to|instead)\b/i.test(ownContactText));   // the model reads a contact change (rule 11)
     if (!state.orderStep && !state.proposalStep && (clsIntent === 'change_contact' || contactWords)) {
       const cm = ownContactText.replace(/<tel:[^|>]*\|([^>]*)>/g, '$1').replace(/<mailto:[^|>]*\|([^>]*)>/g, '$1').replace(/<([^>]+)>/g, '$1');
       const sc = Object.assign({}, state.savedCustomer || {});
       const ph = cm.match(/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/), em = cm.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
       const nm = /\bname\b/i.test(cm) ? cm.match(/\bname\b\s*(?:to|is|:)?\s*([A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)+)/) : null;
       const changed = [];
-      if (ph && /\b(phone|number|cell|mobile|contact)\b/i.test(cm)) { sc.phone = ph[0].replace(/\D/g, ''); changed.push('phone ' + sc.phone); }
-      if (em && /\b(email|e-mail|mail)\b/i.test(cm)) { sc.email = em[0]; changed.push('email ' + sc.email); }
-      if (nm) { sc.name = nm[1].trim(); changed.push('name ' + sc.name); }
+      // The new name / phone / email = the model's reading (fact reader contact; rule 11), checked: a phone has 10+ digits, an
+      // email is an address, both appear in the customer's text. The patterns only with no reading.
+      const rCt = await MF.factsOf(message, { qa: isQA }), ctM = rCt && rCt.contact;
+      if (rCt) {
+        const dg = String((ctM && ctM.phone) || '').replace(/\D/g, ''), emM = String((ctM && ctM.email) || '').trim(), nmM = String((ctM && ctM.name) || '').trim();
+        if (dg.length >= 10 && cm.replace(/\D/g, '').includes(dg.slice(-10))) { sc.phone = dg; changed.push('phone ' + sc.phone); }
+        if (/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(emM) && cm.toLowerCase().includes(emM.toLowerCase())) { sc.email = emM; changed.push('email ' + sc.email); }
+        if (nmM && cm.toLowerCase().includes(nmM.toLowerCase())) { sc.name = nmM; changed.push('name ' + sc.name); }
+        if (!changed.length && (ph || em || nm)) console.log('[order] contact change: the model read ' + JSON.stringify(ctM || null) + ' — nothing applied from the patterns (the model decides)');
+      } else {
+        if (ph && /\b(phone|number|cell|mobile|contact)\b/i.test(cm)) { sc.phone = ph[0].replace(/\D/g, ''); changed.push('phone ' + sc.phone); }
+        if (em && /\b(email|e-mail|mail)\b/i.test(cm)) { sc.email = em[0]; changed.push('email ' + sc.email); }
+        if (nm) { sc.name = nm[1].trim(); changed.push('name ' + sc.name); }
+      }
       if (changed.length) {
         state.savedCustomer = sc; saveFlowState();
         console.log('[order] contact change outside confirm ->', changed.join(', '));
@@ -6922,7 +6970,7 @@ app.post('/chat', async (req, res) => {
     // the date step (contact skipped) instead of letting the LLM say "no time saved".
     if (!state.orderStep && !state.proposalStep && (state.savedCustomer || {}).name &&
         (clsIntent === 'change_time' ||
-        (/\b(time|date|slot|window|\d{1,2}\s*(am|pm))\b/i.test(message) && /\b(change|different|instead|move|make it|update|reschedule|switch)\b/i.test(message) && !/\b(instruction|note|address)\b/i.test(message)))) {
+        (await modelDecides('order', sessionKey, message, c => c.details_kind === 'time' && !readsIntent(c, 'fees'), () => /\b(time|date|slot|window|\d{1,2}\s*(am|pm))\b/i.test(message) && /\b(change|different|instead|move|make it|update|reschedule|switch)\b/i.test(message) && !/\b(instruction|note|address)\b/i.test(message))))) {
       let bcT = 0; try { bcT = (JSON.parse(state.lastLineItems || '[]') || []).length; } catch (e) {}
       if (bcT >= 1) {
         const sc = state.savedCustomer;
@@ -7216,9 +7264,10 @@ app.post('/chat', async (req, res) => {
     // your name at all!", and every later answer (name, "same", phone) was misread.
     if (['name', 'recipient_email', 'phone'].includes(state.orderStep)) {
       const FIELD = { name: /\b(name|who)\b/i, recipient_email: /\b(e-?mail|address)\b/i, phone: /\b(phone|number|cell|mobile|call|text)\b/i }[state.orderStep];
-      const aboutStep = /\b(why|what for|what'?s (it|that|this) for|how come|do you (really )?need|do i (have|need) to|necessary|required|mandatory|rather not|prefer not|don'?t want|do not want|won'?t give|skip|privacy|private)\b/i.test(message);
-      if (aboutStep && (FIELD.test(message) || /\b(rather not|prefer not|skip|don'?t want|do not want)\b/i.test(message))) {
-        const refusing = /\b(rather not|prefer not|don'?t want|do not want|won'?t give|skip|no thanks)\b/i.test(message);
+      const aboutStep = await modelDecides('order', sessionKey, message, c => c.asks.why_info || c.asks.declines, () => /\b(why|what for|what'?s (it|that|this) for|how come|do you (really )?need|do i (have|need) to|necessary|required|mandatory|rather not|prefer not|don'?t want|do not want|won'?t give|skip|privacy|private)\b/i.test(message));   // the model reads it (rule 11)
+      const trWhy = aboutStep ? await readTurn(sessionKey, message) : null;
+      if (aboutStep && (trWhy ? (trWhy.asks.why_info || trWhy.asks.declines) : (FIELD.test(message) || /\b(rather not|prefer not|skip|don'?t want|do not want)\b/i.test(message)))) {
+        const refusing = trWhy ? trWhy.asks.declines : /\b(rather not|prefer not|don'?t want|do not want|won'?t give|skip|no thanks)\b/i.test(message);
         const who = email || 'your account email';
         const A = {
           name: 'The store needs the name of the person placing the order — it goes on the order and your receipt, and it\'s how the driver checks the delivery. ' + (refusing ? 'I can\'t place the order without it. ' : '') + 'What\'s your full name (first and last)?',
@@ -7530,7 +7579,7 @@ app.post('/chat', async (req, res) => {
       // instructions. An address change can mean a different store (different client and
       // catalog), so: re-check coverage, clear the delivery time (windows are per store),
       // and if the serving client changed, the basket must be rebuilt — say so honestly.
-      const isAddrChange = cls === 'change_address' || (/\b(address|deliver to|delivery location|ship to)\b/i.test(message) && /\b(change|update|different|instead|use|switch|move)\b/i.test(message) && /\b\d{5}\b/.test(message));
+      const isAddrChange = cls === 'change_address' || (/\b\d{5}\b/.test(message) && (await modelDecides('order', sessionKey, message, c => readsIntent(c, 'address'), () => /\b(address|deliver to|delivery location|ship to)\b/i.test(message) && /\b(change|update|different|instead|use|switch|move)\b/i.test(message))));
       if (isAddrChange && !yesWords.some(w => msgLower === w)) {
         const newAddr = message.replace(/^.*?\b(address|deliver to|delivery location|ship to)\b\s*(to|is|:)?\s*/i, '').trim();
         const zm = (z => z ? [z, z] : null)(require('./address-extract.js').zipOf(newAddr));   // never a house number
@@ -7574,7 +7623,7 @@ app.post('/chat', async (req, res) => {
       // INSTRUCTIONS CHANGE at confirm: "change the delivery instructions to X", "add a note:
       // X", "tell the driver X". Real bug: this matched the TIME-change pattern (it contains
       // "delivery" + "change") and asked for a time. Parse the new text, update, re-render.
-      const isInstrChange = /\b(instruction|instructions|note|notes|tell the driver|driver should|for the driver)\b/i.test(message) && !yesWords.some(w => msgLower === w);
+      const isInstrChange = !yesWords.some(w => msgLower === w) && (await modelDecides('order', sessionKey, message, c => c.details_kind === 'instructions', () => /\b(instruction|instructions|note|notes|tell the driver|driver should|for the driver)\b/i.test(message)));
       if (cls === 'change_instructions' || isInstrChange) {
         const newInstr = message.replace(/^.*?\b(instructions?|notes?|driver)\b\s*(to|:|-|—|should|is|are)?\s*/i, '').trim();
         setDriverNote(state.orderData, /^(none|no|nothing|remove|clear)\b/i.test(newInstr) ? '' : newInstr);
@@ -7585,7 +7634,7 @@ app.post('/chat', async (req, res) => {
       }
       // Time change: require an explicit time/date word — "delivery" alone is not enough
       // (it also appears in "delivery instructions" / "delivery address").
-      const isTimeChangeC = /\b(time|date|slot|window|when|\d{1,2}\s*(am|pm))\b/i.test(message) && /\b(change|different|instead|move|make it|update|reschedule|switch)\b/i.test(message) && !/\b(instruction|note|address)\b/i.test(message);
+      const isTimeChangeC = await modelDecides('order', sessionKey, message, c => c.details_kind === 'time' && !readsIntent(c, 'fees'), () => /\b(time|date|slot|window|when|\d{1,2}\s*(am|pm))\b/i.test(message) && /\b(change|different|instead|move|make it|update|reschedule|switch)\b/i.test(message) && !/\b(instruction|note|address)\b/i.test(message));
       if ((cls === 'change_time' || isTimeChangeC) && !yesWords.some(w => msgLower === w)) {
         const hasTime = /\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b|\bnoon\b|\bmidnight\b/i.test(message);
         state.orderData.delivery_datetime_iso = null; state.orderData.delivery_datetime = null;
@@ -7647,7 +7696,7 @@ app.post('/chat', async (req, res) => {
         // A time-change at confirm ("change the delivery time", "make it 3 pm") must NOT
         // carry the old delivery instant into the fast-path; keep contact details, drop
         // the time so it's re-asked. An item change keeps everything.
-        const isTimeChange = /\b(time|date|deliver(?:y)?\s+(?:time|date|slot|window)|when|earlier|later|tomorrow|today|am|pm)\b/i.test(message) && /\b(change|different|instead|move|make it|update)\b/i.test(message);
+        const isTimeChange = await modelDecides('order', sessionKey, message, c => c.details_kind === 'time' && !readsIntent(c, 'fees'), () => /\b(time|date|deliver(?:y)?\s+(?:time|date|slot|window)|when|earlier|later|tomorrow|today|am|pm)\b/i.test(message) && /\b(change|different|instead|move|make it|update)\b/i.test(message));
         if (od0.delivery_datetime_iso && !isTimeChange) { state.savedDeliveryIso = od0.delivery_datetime_iso; state.savedDeliveryWindow = od0.delivery_window_display || od0.delivery_datetime; state.savedDeliveryLabel = od0.delivery_date_label || ''; }
         else if (isTimeChange) { state.savedDeliveryIso = null; state.savedDeliveryWindow = null; state.savedDeliveryLabel = null; console.log('[order] time-change at confirm — contact kept, delivery time will be re-asked'); }
         if (od0.delivery_instructions) state.savedInstructions = od0.delivery_instructions;
@@ -7840,6 +7889,8 @@ app.post('/chat', async (req, res) => {
     // the in-code flow; the model made a PDF with no client and the default fees).
     const PROPOSAL_ASK = /\b(?:generate|create|make|send|build|get|want|need|prepare|draft|give|share|email|do)\b[^.?!\n]{0,24}?\b(?:proposal|porposal|propsal|proposl|propasal|prposal|pdf)\b|^\W*(?:the\s+|a\s+)?(?:proposal|pdf)(?:\s+please)?\W*$/i;
     const PROPOSAL_NOT = /\b(?:don'?t|do not|no need|not yet|without|skip)\b[^.?!\n]{0,20}\b(?:proposal|pdf)\b/i;
+    // the wording here only proposes; the model's reading just below decides both ways (no ask -> off; an ask -> on unless the
+    // message carries its own item list) — rule 11
     let isProposalTrigger = proposalTriggers.some(t => msgLower.includes(t)) || (PROPOSAL_ASK.test(message) && !PROPOSAL_NOT.test(message) && !/\?\s*$/.test(message.replace(/\b(?:can|could|would) you\b.*$/i, '')));
     // An EMAIL that carries its own item list ("send a revised proposal with what you can cover" under 10+ lines) is a
     // quote request: the list is built and the PDF made in code with the client from the subject and the date from the
@@ -7862,7 +7913,7 @@ app.post('/chat', async (req, res) => {
       // [quote-pdf] path builds + attaches it), "Rebuild it with only: ..." (the list builder; the model read complaint +
       // proposal), "create a beverage menu/package" + a brief (the build) all got "How many bottles?" / "client name?".
       else if (frP && !isProposalTrigger && askP && !state.proposalStep && !state.orderStep
-        && (!/\b(?:propos\w*|porposal|propsal|proposl|pdf|quote|quotation)\b/i.test(message) || OW.ownListCount(message) >= 2 || (frP.adds || []).length >= 2
+        && (!(await modelDecides('proposal', sessionKey, message, c => readsIntent(c, 'proposal') && !readsIntent(c, 'product_list', 'event_request'), () => /\b(?:propos\w*|porposal|propsal|proposl|pdf|quote|quotation)\b/i.test(message))) || OW.ownListCount(message) >= 2 || (frP.adds || []).length >= 2
             // bare product lines too (Sean's "Menu:" list of ALL-CAPS lines, no bullets or counts): 4+ short lines that are
             // not a question, a greeting / sign-off or a "Label: value" field
             || String(message).split(/\r?\n/).map(l => l.trim()).filter(l => l && l.split(/\s+/).length <= 9 && !/[?:]\s*$|^\S[^:]{0,30}:\s|^(?:hi|hello|hey|dear|thanks|thank you|best|regards|cheers)\b/i.test(l) && /[a-z]{3}/i.test(l)).length >= 4)) {
@@ -7895,15 +7946,16 @@ app.post('/chat', async (req, res) => {
     if (isProposalTrigger && !state.proposalStep && !state.lastProposalUrl) {
       let linesNow = 0; try { linesNow = JSON.parse(state.lastLineItems || '[]').length; } catch (e) {}
       const BRIEF_GUESTS = /\b\d+\s*(?:people|guests|ppl|persons|attendees|pax|heads?)\b|\bheadcount\s*[:\-]?\s*\d+/i;
-      let briefCats = eventDrinkCats(message), briefGuests = BRIEF_GUESTS.test(message);
+      const guestsIn = t => MF.flag('guest count stated', t, x => +x.guests > 0, () => BRIEF_GUESTS.test(t), { qa: isQA });   // the model reads it (rule 11)
+      let briefCats = await MF.eventDrinkCats(message, { qa: isQA }), briefGuests = await guestsIn(message);
       // "send the new proposal" with an empty cart and the event brief given earlier in THIS conversation
       // (state.originalRequest): that brief is built first, then the proposal (Nov 10, DC: "How many bottles would you
       // like on the proposal?" right after the brief).
       if (!linesNow && !(briefCats && briefGuests) && state.originalRequest && !state.pendingAddOffer
-          && eventDrinkCats(state.originalRequest) && BRIEF_GUESTS.test(state.originalRequest)) {
+          && (await MF.eventDrinkCats(state.originalRequest, { qa: isQA })) && (await guestsIn(state.originalRequest))) {
         console.log('[proposal] empty cart — building the event brief from earlier in this conversation first: ' + JSON.stringify(state.originalRequest.slice(0, 80)));
         message = state.originalRequest.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1'); msgLower = message.toLowerCase();
-        briefCats = eventDrinkCats(message); briefGuests = true;
+        briefCats = await MF.eventDrinkCats(message, { qa: isQA }); briefGuests = true;
       }
       if (!linesNow && briefCats && briefGuests) {
         isProposalTrigger = false;
@@ -7963,7 +8015,7 @@ app.post('/chat', async (req, res) => {
     const addrCmd = TAXCMD.proposalAddress(message);
     let feeCmd = TAXCMD.fees(message);   // "tax to 8.8875%", "tip $50 flat", "delivery $0" (Oct 13, Sean)
     // The model's reading of the fees when the code's patterns found none (fact-reader.js): same path from here on.
-    if (!taxCmd && !feeCmd && /\b(?:tax|tip|gratuity|service|delivery)\b/i.test(message)) {
+    if (!taxCmd && !feeCmd && !isInternalMsg) {   // the model's fee reading, whatever the wording (rule 11)
       const fsM = FR.feesShape(((await FR.factsFor(message, { qa: isQA })) || {}).fees);
       if (fsM) {
         FR.gap('fees', 'missed', null, fsM, frCtx);
@@ -8162,7 +8214,7 @@ app.post('/chat', async (req, res) => {
         // to put on it (Nov 10, DC: "How many bottles would you like on the proposal?" on an empty cart).
         const BARE_PROPOSAL_ASK = /^\W*(?:(?:can|could|would) you\s+|please\s+|ok(?:ay)?[,\s]+)?(?:send|generate|create|make|build|get|give|share|email|do|prepare|draft|redo)?\s*(?:me|us)?\s*(?:the|a|an|my|our)?\s*(?:new|updated|revised|another|fresh)?\s*(?:pdf\s+)?(?:proposal|pdf|quote)(?:\s+(?:again|now|please|pdf))?\W*$/i;
         let shownBP = []; try { shownBP = JSON.parse(state.lastShownProducts || '[]'); } catch (e) {}
-        if (!existingItemCount && !state.pendingAddOffer && !shownBP.length && BARE_PROPOSAL_ASK.test(String(message).trim())) {
+        if (!existingItemCount && !state.pendingAddOffer && !shownBP.length && (await modelDecides('proposal', sessionKey, message, c => readsIntent(c, 'proposal') && !c.ops.length && !readsIntent(c, 'product_list', 'event_request', 'search', 'edit_basket'), () => BARE_PROPOSAL_ASK.test(String(message).trim())))) {
           console.log('[proposal] empty cart, bare proposal ask — nothing to put on a proposal: ' + JSON.stringify(String(message).slice(0, 60)));
           state.proposalStep = null; state.proposalData = null; saveFlowState();
           const rE = "Your cart is empty right now, so there's nothing to put on a proposal yet. Tell me what you'd like — the drinks, or the event details (guests, hours, budget) — and I'll build it and make the PDF.";
@@ -8214,8 +8266,8 @@ app.post('/chat', async (req, res) => {
     // flow steps aside; the change is made as usual, and the next proposal ask starts at the client again.
     if (state.proposalStep === 'client' && !isNonAnswer(message) && !proposalTriggers.some(t => msgLower.includes(t))) {
       const edC = require('./proposal-edits.js').editsIn(message);
-      if (edC.length || /^\W*(?:make (?:it|them|that)|change|add|remove|replace|swap|switch|update|increase|reduce|drop|take out)\b/i.test(message)
-          || /\b\d+\s*(?:x|×)\s*\d+\b|\b\d+\s*(?:x|×)\s+[a-z]|\b\d+\s+(?:cases?|bottles?|btls?|packs?)\b/i.test(message)) {
+      if (edC.length || (await modelDecides('proposal', sessionKey, message, c => c.ops.length > 0 || readsIntent(c, 'edit_basket', 'product_list'), () => /^\W*(?:make (?:it|them|that)|change|add|remove|replace|swap|switch|update|increase|reduce|drop|take out)\b/i.test(message)
+          || /\b\d+\s*(?:x|×)\s*\d+\b|\b\d+\s*(?:x|×)\s+[a-z]|\b\d+\s+(?:cases?|bottles?|btls?|packs?)\b/i.test(message)))) {
         console.log('[proposal] client answer NOT taken — it changes the basket: ' + JSON.stringify(message.slice(0, 80)) + ' — the proposal flow steps aside');
         state.proposalStep = null; state.proposalData = null; saveFlowState();
       }
@@ -8553,7 +8605,7 @@ app.post('/chat', async (req, res) => {
     // re-searched instead of adding. Any offer our code makes, our code must answer.
     if (state.pendingAddOffer && !state.orderStep && !state.proposalStep) {
       const off = state.pendingAddOffer; state.pendingAddOffer = null; saveFlowState();
-      if (/^\s*(yes|yes please|yeah|yep|sure|ok|okay|please|do it|do that|yes do that|add it|go ahead|absolutely)\b/i.test(message)) {
+      if (await modelDecides('add-offer', sessionKey, message, READ_YES, () => /^\s*(yes|yes please|yeah|yep|sure|ok|okay|please|do it|do that|yes do that|add it|go ahead|absolutely)\b/i.test(message))) {
         const rrOffY = await applyBasketSubstitute(sessionKey, email, '', off.name + (off.size ? ' - ' + off.size : ''), off.price, off.size);
         if (rrOffY && rrOffY.success === false) {   // never "Added" for a refused line (F-0036)
           state.pendingAddOffer = off; saveFlowState();
@@ -8581,7 +8633,7 @@ app.post('/chat', async (req, res) => {
       const QW = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, dozen: 12, 'a dozen': 12, 'half a dozen': 6, 'half dozen': 6, 'two dozen': 24, 'a case': 12, 'one case': 12 };
       const mw = msgLower.replace(/[.!]+$/, '').match(/^(?:ok(?:ay)?,?\s+)?(?:make it |just |i'?ll take |give me |i want |let'?s do |lets do |how about )?(half a dozen|half dozen|two dozen|a dozen|a case|one case|dozen|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d{1,3})(?:\s+(?:bottles?|of them|please))?$/);
       const mp = msgLower.match(/\b(\d{1,4})\s*(people|guests|persons|ppl|folks|attendees)\b/);
-      if (state.qtySuggest && /^(yes|yeah|yep|sure|ok|okay|sounds good|perfect|that works|do it|go with that)\b/.test(msgLower)) {
+      if (state.qtySuggest && (await modelDecides('qty', sessionKey, message, READ_YES, () => /^(yes|yeah|yep|sure|ok|okay|sounds good|perfect|that works|do it|go with that)\b/.test(msgLower)))) {
         message = String(state.qtySuggest); msgLower = message; console.log('[qty] suggested quantity accepted: ' + state.qtySuggest);
       } else if (mw) {
         message = String(QW[mw[1]] || parseInt(mw[1])); msgLower = message;
@@ -8601,7 +8653,10 @@ app.post('/chat', async (req, res) => {
     if (state.pendingQtyChange && !state.orderStep && !state.proposalStep) {
       const pc = state.pendingQtyChange; state.pendingQtyChange = null; saveFlowState();
       const m = String(message || '').toLowerCase();
-      const n = /\b(add|more|extra|another|on top|plus)\b/.test(m) ? pc.from + pc.qty : /\b(change|chnage|yes|yeah|yep|sure|ok|okay|make|set|update|replace|that)\b/.test(m) ? pc.qty : 0;
+      // more on top vs the new total: the model's reading (rule 11)
+      const addMore = await modelDecides('qty-change', sessionKey, message, c => c.ops.some(o => o.op === 'add' || o.op === 'add_new'), () => /\b(add|more|extra|another|on top|plus)\b/.test(m));
+      const setTot = !addMore && (await modelDecides('qty-change', sessionKey, message, c => READ_YES(c) || c.ops.some(o => o.op === 'set_qty' || o.op === 'replace'), () => /\b(change|chnage|yes|yeah|yep|sure|ok|okay|make|set|update|replace|that)\b/.test(m)));
+      const n = addMore ? pc.from + pc.qty : setTot ? pc.qty : 0;
       if (n) {
         try { const it = JSON.parse(state.lastLineItems || '[]'); const nk = s => String(s||'').toLowerCase().replace(/[^a-z0-9]/g,''); const row = it.find(x => nk(x.name) === nk(pc.name)); if (row) { row.qty = n; row.quantity = n; row.qty_confirmed = true; state.lastLineItems = JSON.stringify(it); } } catch (e) {}
         saveFlowState();
@@ -8613,7 +8668,7 @@ app.post('/chat', async (req, res) => {
     }
     // "change the quantity" after "already in your order ... how many in total?" — ask the number
     // for THAT product, never start over (Sep 29: Rachel asked which rum and offered Bacardi back).
-    if (state.pendingQtyFor && /^\s*(?:(?:i\s+)?(?:want|would like|like)\s+to\s+)?(?:change|chnage|update|adjust|edit)\s+(?:the\s+)?(?:quantity|qty|amount|count|number)\b[\s.!]*$/i.test(message) && !state.orderStep && !state.proposalStep) {
+    if (state.pendingQtyFor && !state.orderStep && !state.proposalStep && !/\d/.test(message) && (await modelDecides('qty', sessionKey, message, c => readsIntent(c, 'edit_basket') && !c.ops.length, () => /^\s*(?:(?:i\s+)?(?:want|would like|like)\s+to\s+)?(?:change|chnage|update|adjust|edit)\s+(?:the\s+)?(?:quantity|qty|amount|count|number)\b[\s.!]*$/i.test(message)))) {
       const rH = 'How many bottles of ' + state.pendingQtyFor + ' would you like in total?';
       console.log('[qty-change] "change the quantity" -> asking the number for ' + state.pendingQtyFor);
       return res.json({ text: rH, response: rH });

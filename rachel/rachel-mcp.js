@@ -664,7 +664,7 @@ async function runTool(name, input, callerEmail, apiKey, mcpSession) {
     let mixJson = '';
     if (cats.length >= 2) {
       const label = k => k === 'spirits' ? (wantsCocktails ? 'cocktails' : 'liquor') : k;
-      const got = input.serving_mix ? parseServingMix(String(input.serving_mix), cats, false) : null;
+      const got = input.serving_mix ? await require('./model-facts.js').servingMix(String(input.serving_mix), cats, false, { qa: QA_RE.test(String(callerEmail || '')) }) : null;   // the model reads the answer (rule 11)
       if (!got) {
         const labels = cats.map(label);
         console.log('[rachel-mcp] build_package HELD — mixed event (' + cats.join(' + ') + '), ' + (input.serving_mix ? 'serving mix not understood: ' + JSON.stringify(input.serving_mix).slice(0, 60) : 'no serving preference'));
@@ -701,20 +701,22 @@ async function runTool(name, input, callerEmail, apiKey, mcpSession) {
     } else {
       // Mixers + mixed drinks from the customer's own words (mixers.js; Slack/email read them in rachel.js) — Oct 7: "mixed
       // with coke and oj" got no Coke/OJ and $500 sipping bottles, and Claude listed changes for the customer to approve.
-      const MX = require('./mixers.js'), saidText = [input.request, input.serving_mix].filter(Boolean).join('\n');
-      const mixersF = MX.mixersFor(saidText), mixers = mixersF.keys, mixed = MX.mixedDrinks(saidText);
+      // Every wish below is the model's reading of the customer's words (model-facts.js, rule 11 — the same as Slack / email /
+      // WhatsApp / rachel_chat); the patterns only when there is no reading.
+      const MF = require('./model-facts.js'), mfo = { qa: QA_RE.test(String(callerEmail || '')) }, saidText = [input.request, input.serving_mix].filter(Boolean).join('\n');
+      const mixersF = await MF.mixersFor(saidText, mfo), mixers = mixersF.keys, mixed = await MF.mixedDrinks(saidText, mfo);
       if (mixersF.defaulted) console.log('[rachel-mcp] build_package: "mixers" asked for, none named — the standard set: ' + mixers.join(', '));
-      const minBottleMl = require('./bottle-size.js').minBottleMlIn(saidText);
+      const minBottleMl = await MF.minBottleMl(saidText, mfo);
       if (minBottleMl) console.log('[rachel-mcp] build_package: ' + minBottleMl + ' mL or larger wine / spirit bottles');
       // "only 750 ml bottles" / "no sparkling" in the brief — the same readers as Slack / email / rachel_chat (Nov 18).
-      const exactBottleMl = require('./bottle-only.js').exactSizeIn(saidText);
-      const noWineTypes = require('./wine-coverage.js').noWineTypesIn(saidText);
+      const exactBottleMl = await MF.exactBottleMl(saidText, mfo);
+      const noWineTypes = await MF.noWineTypes(saidText, mfo);
       if (exactBottleMl || noWineTypes.length) console.log('[rachel-mcp] build_package:' + (exactBottleMl ? ' only ' + exactBottleMl + ' mL bottles' : '') + (noWineTypes.length ? ' no ' + noWineTypes.join(' / ') + ' wine' : ''));
       if (mixers.length || mixed) console.log('[rachel-mcp] build_package mixers: ' + (mixers.join(', ') || 'none named') + (mixed ? ' — mixed drinks' : ''));
       // Which spirits / which beer (event-prefs.js; Oct 7: "bourbon and tequila bar", "Oktoberfest beer" were never passed).
-      const EP = require('./event-prefs.js'), sp = cats.includes('spirits') ? EP.spiritTypesIn(saidText) : null, bs = cats.includes('beer') ? EP.beerStyleIn(saidText) : null;
+      const sp = cats.includes('spirits') ? await MF.spiritTypes(saidText, mfo) : null, bs = cats.includes('beer') ? await MF.beerStyle(saidText, mfo) : null;
       // "more white than red", "more beer than wine", "heavy on the spirits" (event-wishes.js — the Voiceflow ParseRequest rules, Oct 21).
-      const EW = require('./event-wishes.js'), wl = EW.wineLeanIn(saidText), mb = EW.mixBiasIn(saidText);
+      const wl = await MF.wineLean(saidText, mfo), mb = await MF.mixBias(saidText, mfo);
       if (wl || mb) console.log('[rachel-mcp] build_package wishes:' + (wl ? ' wine lean ' + wl : '') + (mb ? ' mix bias ' + mb : ''));
       if (sp || bs) console.log('[rachel-mcp] build_package asked for: ' + (sp ? 'spirits ' + sp.types.join(', ') + ' (' + sp.why + ')' : '') + (sp && bs ? ' · ' : '') + (bs ? 'beer ' + bs.label : ''));
       result = await callShoppingAgent('menu_build', {

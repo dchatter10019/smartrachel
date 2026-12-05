@@ -21,7 +21,7 @@ turns:
   - send: "1"
     expect:
       # the one-result offer now asks "How many would you like?" (stock shown) and "1" is that count — added either way
-      matches: "(?i)1x [^\\n]*Macallan[^\\n]*added|Macallan[^\\n]*added"
+      matches: "(?i)1x [^\\n]*Macallan[^\\n]*added|Macallan[^\\n]*added|added 1x [^\\n]*Macallan"   # the add-confirm code reply: "Added 1x The Macallan ..."
   - send: "show my basket"
     expect:
       contains: ["Macallan", "Kim Crawford"]

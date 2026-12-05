@@ -33,14 +33,40 @@ Keys:
 "hours": number — how long the event runs ("2 hours", "4-7 pm" -> 3).
 "event_time": string — the time the EVENT starts, or its start-end range, as clock times ("6-9pm" -> "6:00 PM - 9:00 PM", "starts at 7" -> "7:00 PM", "3 PM-6 PM" -> "3:00 PM - 6:00 PM"); add the time zone only if written. Not a delivery window the customer asks for ("deliver between 1-3pm").
 "cheaper": {"kind":string} — the customer asks for a cheaper / less expensive / more affordable option of a kind of drink ("do you have cheaper rose?" -> {"kind":"rose"}; "anything less pricey in tequila?" -> {"kind":"tequila"}). kind = one of: rose, red, white, sparkling, tequila, vodka, gin, rum, whiskey, bourbon, scotch, mezcal, cognac, brandy, beer, seltzer, other. Only a request for a LOWER PRICE: "a different gin", "another option", "something else" with no price wish is NOT cheaper — omit the key. A price LIMIT goes in bottle_price, not here.
-"budget": {"total":number,"per_person":number} — the event's / order's drinks budget the customer states: a total ("budget is $1,500") or per person ("$35 a person", "6 per person" next to a head count). Never a per-bottle price.
+"budget": {"total":number,"per_person":number} — the event's / order's drinks budget the customer states: a total ("budget is $1,500") or per person ("$35 a person", "6 per person" next to a head count, or answering Rachel's question about the budget). Never a per-bottle price. A bare "N per person" answering a question that asked for the budget is budget.per_person, never drink_rate.
 "drink_rate": {"per_person":number,"per_hour":boolean} — a drinks-per-person rate the customer states. A "consumption rate" or "N drinks per person" with no hour word is for the WHOLE event (per_hour false): "Your consumption rate was approx 1.5 drinks" -> {"per_person":1.5,"per_hour":false}. per_hour true ONLY when the customer says per hour / an hour / hourly.
 "drink_types": ["wine"|"beer"|"seltzer"|"spirits"|"cocktails"|"non_alcoholic"|"mixers"] — the kinds of drinks the customer ASKS to serve or buy in this message. A brand counts as its kind: White Claw / High Noon / Truly = seltzer (never wine), Stella / Yuengling = beer. Stock they already HAVE is not asked for.
 "on_hand": [{"name":string,"qty":number,"unit":string}] — products the customer says they (or their client) ALREADY HAVE and do not need to buy ("they already have 7 cases of White Claw + 15 cases of Yuengling" -> [{"name":"White Claw","qty":7,"unit":"cases"},{"name":"Yuengling","qty":15,"unit":"cases"}]).
 "brand_choices": [{"type":string,"brands":[string],"qty":number,"size":string}] — ONE list line that offers a choice of brands for one product ("3 1L btls of Bourbon (Woodford / Makers Mark)" -> {"type":"Bourbon","brands":["Woodford","Makers Mark"],"qty":3,"size":"1L"}). The customer wants ONE of them (the first carried), never all.
 "adds": [{"product":string,"qty":number,"unit":"bottles"|"cases"|"packs"|"cans"}] — products the customer asks to ADD with a count ("Add 25 bottles of Banshee Cabernet" -> [{"product":"Banshee Cabernet","qty":25,"unit":"bottles"}]). Not a full product list, not a swap.
 "complaint": true — the customer says Rachel got something wrong or is unhappy ("you read wrong from the pdf", "that's not what I asked"). Omit otherwise.
-"proposal_request": true — the customer asks Rachel to make / send / regenerate a proposal or PDF now. Omit when the message only mentions a proposal.
+"proposal_request": true — the customer asks Rachel to make / send / regenerate a proposal or PDF now. Omit when the message only mentions a proposal. A price question ("estimated price", "what's the total?", "how much is it all?") is NOT a proposal ask.
+EVENT BUILD and SEARCH wishes (Dec 5, DC: the model reads every wording; the code only checks and acts):
+"event": true — the message describes an event / party / gathering to supply (a head count, "party", "wedding", "happy hour", "open bar", "reception").
+"min_bottle_ml": number — the SMALLEST wine / spirit bottle accepted ("750 mL or larger", "at least 1 L", "no 375s", "no half bottles", "full-size bottles only" -> 750).
+"exact_bottle_ml": number — ONE bottle size only for the wine / spirits ("use only 750 ml bottles", "1.75 L only", "everything in 750s"). A floor ("or larger") is min_bottle_ml, not this.
+"no_wine_types": ["red"|"white"|"rose"|"sparkling"] — wine kinds left OUT ("no sparkling", "skip the bubbly", "don't need champagne" -> sparkling; "only red and white wine" -> rose + sparkling; a drinks list naming only "white wines" with no plain "wine" -> red, rose, sparkling).
+"wine_lean": "white"|"red" — more of one wine colour ("more white than red", "mostly white", "white-heavy", "less red" -> white).
+"mix_bias": "beer"|"wine"|"spirits"|"beer>wine"|"beer>spirits"|"wine>beer"|"wine>spirits"|"spirits>beer"|"spirits>wine" — a relative wish between drink kinds ("more beer than wine" -> "beer>wine"; "heavy on the spirits", "add more liquor" -> "spirits"). Also the answer to Rachel's "what will your guests drink most?" ("mostly wine" -> "wine", "mostly spirits, then wine" -> "spirits>wine"). Omit when percentages are given (serving_mix).
+"serving_mix": {"wine":number,"beer":number,"spirits":number} — what the guests will drink most, as percentages of the kinds in play (seltzer / cider count as beer; cocktails / liquor / mixed drinks as spirits). Stated numbers as given ("60/40 wine to beer", "70% wine"). Words: "even" / "equal" / "no preference" -> equal shares; a kind left out ("no beer", "just wine and spirits") -> 0. A lean with no numbers ("mostly wine", "mostly wine, then beer", "more beer than wine") is NOT serving_mix: put it in mix_bias ("wine", "wine>beer"), the code knows which kinds are in play — never set a kind the customer still wants to 0. Only when the message states a preference.
+"excluded_drink_types": ["wine"|"beer"|"spirits"] — kinds of drinks the customer says to leave out ("only beer and wine" -> ["spirits"], "no liquor").
+"size_list_for_event": true — the customer asks to size / scale the listed products for the event (a guest count) instead of keeping the listed quantities ("create a menu for 100 people from this list", "change the quantities", "scale it to 80 guests").
+"beer_styles": ["na"|"pilsner"|"lager"|"ipa"|"pale"|"wheat"|"kolsch"|"stout"|"porter"|"sour"|"amber"|"oktoberfest"|"german"|"mexican"|"light"] — beer styles the customer asks for, in the order written ("a mix of lagers, IPAs and a stout" -> ["lager","ipa","stout"]; "NA beers" -> "na"; "Mexican beers" -> "mexican"; "light beer" -> "light"). A brand alone is not a style.
+"spirit_types": ["vodka"|"rum"|"bourbon"|"gin"|"tequila"] — the spirits to serve when the customer names or excludes some (whiskey / rye -> bourbon, mezcal -> tequila; "no vodka" -> the other four; "a bourbon and tequila bar" -> ["bourbon","tequila"]). Omit when they name none.
+"spirit_brands": [{"type":"vodka"|"gin"|"rum"|"tequila"|"mezcal"|"bourbon"|"whiskey"|"scotch"|"rye"|"cognac","brand":string}] — a brand chosen FOR a spirit type ("use High West for bourbon" -> {"type":"bourbon","brand":"high west"}).
+"mixers": ["cola"|"diet_cola"|"orange"|"cranberry"|"pineapple"|"grapefruit"|"tonic"|"soda_water"|"ginger_ale"|"ginger_beer"|"lemon_lime"|"lemonade"] — mixers asked for ("mixed with coke and oj" -> ["cola","orange"]; "vodka sodas" -> soda_water; Sprite / 7up -> lemon_lime).
+"mixers_unnamed": true — mixers / mixed drinks asked for without naming which mixers (not when they say no mixers / they have their own).
+"mixed_drinks": true — the guests will drink mixed drinks / highballs / spirits with mixers.
+"cocktails": [string] — cocktails named ("Margaritas and Moscow Mules" -> ["Margarita","Moscow Mule"]).
+"cocktails_unnamed": true — cocktails asked for without naming any ("we want wine, beer and cocktails", "some cocktails").
+"quantity_order": {"qty":number,"text":string} — the customer states HOW MANY bottles / cases / packs to BUY and nothing makes it an event ("44 bottles of prosecco and the budget is $1000" -> {"qty":44,"text":"44 bottles of prosecco"}). A pack size ("the bud light 6 pack") is not a count to buy; "a 12 pack" = qty 1. A list item's NUMBER ("1. Paul Hobbs ...", "2. Ramey ...") is never a count; a list of several products is not quantity_order (omit).
+"item_changes": true — the message also asks to add / remove / swap / replace products (not only a budget / guests / hours change).
+"alternatives": true — asks for something similar / comparable / an alternative / a substitute / instead of a product ("something like the La Crema", "use another pinot noir", "not even close").
+"replace_with_other": true — wants a product REPLACED by something different, not a cheaper or same-kind reprice ("switch the bud light to something else", "a different brand", "another beer").
+"recommendation": true — asks Rachel to recommend / suggest / pick something ("what's good?", "recommend a white wine", "your favorite"). NOT a question about a product the customer names ("do you have Macallan 18?", "is Tito's in stock?", "how much is Veuve?") — that is a search, recommendation omitted.
+"place_order": true — asks to place / submit the order or send a payment link now.
+"proposal_options": {"hide_subtotals":true,"totals_only":true} — how the proposal / PDF should show prices: hide_subtotals = no subtotals ("without subtotals", "hide the subtotal"); totals_only = only the grand total, no fee breakdown ("just the total", "no breakdown", "don't show tax and tip"). ONLY about how a proposal / PDF shows prices — "estimated price" or "what's the total?" asks for a price, omit.
+TEXT may be several of the customer's messages joined, oldest first: report what holds now (a later message overrides an earlier one).
 TODAY is ${today}. Answer by calling the facts tool once, with only the keys the message states (no keys when it states none).`;
 }
 
@@ -73,7 +99,23 @@ const TOOL = { name: 'facts', description: 'The facts the customer message state
   brand_choices: { type: 'array', items: { type: 'object', properties: { type: { type: 'string' }, brands: { type: 'array', items: { type: 'string' } }, qty: num, size: { type: 'string' } }, required: ['type', 'brands'] } },
   adds: { type: 'array', items: { type: 'object', properties: { product: { type: 'string' }, qty: num, unit: { type: 'string', enum: ['bottles', 'cases', 'packs', 'cans'] } }, required: ['product', 'qty'] } },
   cheaper: { type: 'object', properties: { kind: { type: 'string', enum: ['rose', 'red', 'white', 'sparkling', 'tequila', 'vodka', 'gin', 'rum', 'whiskey', 'bourbon', 'scotch', 'mezcal', 'cognac', 'brandy', 'beer', 'seltzer', 'other'] } }, required: ['kind'] },
-  complaint: { type: 'boolean' }, proposal_request: { type: 'boolean' } } } };
+  complaint: { type: 'boolean' }, proposal_request: { type: 'boolean' },
+  event: { type: 'boolean' }, min_bottle_ml: num, exact_bottle_ml: num,
+  no_wine_types: { type: 'array', items: { type: 'string', enum: ['red', 'white', 'rose', 'sparkling'] } },
+  wine_lean: { type: 'string', enum: ['white', 'red'] },
+  mix_bias: { type: 'string', enum: ['beer', 'wine', 'spirits', 'beer>wine', 'beer>spirits', 'wine>beer', 'wine>spirits', 'spirits>beer', 'spirits>wine'] },
+  serving_mix: { type: 'object', properties: { wine: num, beer: num, spirits: num } },
+  excluded_drink_types: { type: 'array', items: { type: 'string', enum: ['wine', 'beer', 'spirits'] } },
+  size_list_for_event: { type: 'boolean' },
+  beer_styles: { type: 'array', items: { type: 'string', enum: ['na', 'pilsner', 'lager', 'ipa', 'pale', 'wheat', 'kolsch', 'stout', 'porter', 'sour', 'amber', 'oktoberfest', 'german', 'mexican', 'light'] } },
+  spirit_types: { type: 'array', items: { type: 'string', enum: ['vodka', 'rum', 'bourbon', 'gin', 'tequila'] } },
+  spirit_brands: { type: 'array', items: { type: 'object', properties: { type: { type: 'string', enum: ['vodka', 'gin', 'rum', 'tequila', 'mezcal', 'bourbon', 'whiskey', 'scotch', 'rye', 'cognac'] }, brand: { type: 'string' } }, required: ['type', 'brand'] } },
+  mixers: { type: 'array', items: { type: 'string', enum: ['cola', 'diet_cola', 'orange', 'cranberry', 'pineapple', 'grapefruit', 'tonic', 'soda_water', 'ginger_ale', 'ginger_beer', 'lemon_lime', 'lemonade'] } },
+  mixers_unnamed: { type: 'boolean' }, mixed_drinks: { type: 'boolean' },
+  cocktails: { type: 'array', items: { type: 'string' } }, cocktails_unnamed: { type: 'boolean' },
+  quantity_order: { type: 'object', properties: { qty: num, text: { type: 'string' } }, required: ['qty', 'text'] },
+  place_order: { type: 'boolean' }, proposal_options: { type: 'object', properties: { hide_subtotals: { type: 'boolean' }, totals_only: { type: 'boolean' } } },
+  item_changes: { type: 'boolean' }, alternatives: { type: 'boolean' }, replace_with_other: { type: 'boolean' }, recommendation: { type: 'boolean' } } } };
 const memo = new Map();   // text -> { at, p }
 async function callModel(text, opts) {
   const key = process.env.ANTHROPIC_API_KEY;
@@ -84,11 +126,11 @@ async function callModel(text, opts) {
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST', signal: ctl.signal,
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-      body: JSON.stringify({ model: MODEL, max_tokens: 700, temperature: 0, system: [{ type: 'text', text: system(today), cache_control: { type: 'ephemeral' } }],
+      body: JSON.stringify({ model: MODEL, max_tokens: 1400, temperature: 0, system: [{ type: 'text', text: system(today), cache_control: { type: 'ephemeral' } }],
         // One forced tool call = one structured answer (free text gave "{}" then "wait, let me reconsider" on "The wines
         // should not be more than $15").
         tools: [TOOL], tool_choice: { type: 'tool', name: 'facts' },
-        messages: [{ role: 'user', content: 'Customer message:\n"""\n' + String(text).slice(0, 6000) + '\n"""' }] }),
+        messages: [{ role: 'user', content: (opts && opts.context ? 'Rachel just asked the customer:\n"""\n' + String(opts.context).slice(0, 600) + '\n"""\nThe customer message answers it.\n\n' : '') + 'Customer message:\n"""\n' + String(text).slice(0, 6000) + '\n"""' }] }),
     });
     const j = await r.json();
     if (!r.ok) { console.log('[fact-reader] model error ' + r.status + ': ' + JSON.stringify(j).slice(0, 160)); return null; }
@@ -101,16 +143,28 @@ async function callModel(text, opts) {
     return null;
   } finally { clearTimeout(timer); }
 }
+// Rachel's message each customer message answers (server.js sets it at the start of every /chat turn, every channel): "6 per
+// person" answering "guests, hours and total budget?" is a budget; "mostly wine" answering "what will they drink most?" is the
+// mix (Dec 5 staging). Every reader of that message gets it, whoever calls factsFor.
+const answering = new Map();
+function setContext(text, rachelAsked) {
+  const k = String(text || '').trim(), q = String(rachelAsked || '').trim();
+  if (!k) return;
+  for (const [kk, v] of answering) if (Date.now() - v.at > 15 * 60000) answering.delete(kk);
+  if (q) answering.set(k, { q: q.slice(-600), at: Date.now() }); else answering.delete(k);
+}
 function factsFor(text, opts = {}) {
   const k = String(text || '').trim();
-  if (!wants(k)) return Promise.resolve(null);
+  if (!opts.context && answering.has(k)) opts = Object.assign({}, opts, { context: answering.get(k).q });
+  if (!k || (!opts.force && !wants(k))) return Promise.resolve(null);   // force: a short answer the code must read ("even", "2 hours")
   const now = Date.now();
   for (const [kk, v] of memo) if (now - v.at > 15 * 60000) memo.delete(kk);
-  if (!memo.has(k)) {
+  const mk = opts.context ? String(opts.context).slice(0, 600) + '\u0000' + k : k;   // the same words answering a question are read with it
+  if (!memo.has(mk)) {
     const p = callModel(k, opts).then(f => { if (f && Object.keys(f).length) console.log('[fact-reader] ' + JSON.stringify(f).slice(0, 300)); return f; });
-    memo.set(k, { at: now, p });
+    memo.set(mk, { at: now, p });
   }
-  return memo.get(k).p;
+  return memo.get(mk).p;
 }
 
 // The model's fees in tax-command.js fees() shape (+ tax_exempt).
@@ -152,4 +206,4 @@ function gap(field, kind, codeVal, modelVal, ctx = {}) {
   } catch (e) {}
 }
 
-module.exports = { factsFor, wants, feesShape, bottleShape, gap, system };
+module.exports = { factsFor, setContext, wants, feesShape, bottleShape, gap, system };

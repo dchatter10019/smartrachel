@@ -153,3 +153,43 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   product ("need a kim crawford") is edit_basket add_new, not search; "rebuild it with only: A, B" is a product_list. Gate
   details learned on staging: a question at the tip step stays in the tip step; "yes" to "should it go to X again?" may also
   carry the address intent; one pick of a listed product by name routes add-item (listed-name).
+- EVERY WORDING TO THE MODEL (Dec 5, DC: "change all of it as I said before.. this is extremely frustrating that I have to keep on
+  repeating this"). After the routing handover, the remaining wording readers moved too:
+  * rachel/model-facts.js — one function per old pattern reader, SAME return shape, the fact reader's reading decides, the pattern
+    only with no reading ("[model-facts] <x>: no model reading — the patterns' ... (fallback)"; disagreements "the model decides"):
+    minBottleMl (bottle-size.js), exactBottleMl (bottle-only.js), noWineTypes (wine-coverage.js), wineLean / mixBias
+    (event-wishes.js), beerStylesRec (beer-styles.js), beerStyle / spiritTypes (event-prefs.js), spiritBrands (spirit-brands.js),
+    mixersFor / mixedDrinks (mixers.js), statedQuantity (qty-order.js), perPerson (per-person-budget.js), paramChange (rachel.js
+    PARAM-CHANGE numbers), servingMix / eventDrinkCats / duration / cocktailsUnnamed / cocktailNamed (serving-mix.js), flag (any
+    one boolean). Used in rachel.js (event build, searches, alternatives / cheaper / recommendation routing, NEED_DURATION, the
+    quantity / named-list notes), server.js (serving-mix question + answer, event brief, size only, CTA stand-in size) and
+    rachel-mcp.js rachel_build_package (connector).
+  * fact-reader.js new keys: event, min/exact_bottle_ml, no_wine_types, wine_lean, mix_bias, serving_mix, excluded_drink_types,
+    size_list_for_event, beer_styles, spirit_types, spirit_brands, mixers(+_unnamed), mixed_drinks, cocktails(+_unnamed),
+    quantity_order, item_changes, alternatives, replace_with_other, recommendation, place_order, proposal_options.
+    fact-reader setContext(message, Rachel's last reply) at every /chat turn start: "6 per person" answering "guests, hours, total
+    budget?" = budget.per_person; "mostly wine" / "Even" answering the mix question = serving_mix (staging Dec 5: read alone they
+    came back drink_rate 6 / a mix_bias / nothing). servingMix maps a mix_bias to the old shares (65/35, 50/25/25, 50/30/20).
+  * server.js modelDecides(label, sessionKey, message, test, fallback): every remaining yes / no / meaning regex in /chat — delivery
+    time zone yes, original-request compare (asks.compare_original), file follow-up changes, why-age (asks.why_age), age-gate hold,
+    airport yes / no, zip-mismatch yes, address at confirm, bare no at the address, held request at the address (the word list only
+    with no reading), tip set (facts fees.tip_*), price for a named replacement, proposal asks, swap-target add vs replace,
+    unit corrections (no word gate), email order command (isOrderCmd), email yes (order reader only), CTA place / proposal,
+    placed-order new order / reopen (numbers 1 / 2 stay mechanical), proposal options (facts proposal_options / fees.tax_exempt),
+    add-offer yes, why-drinks (asks.why_drinks), staff ask + drinks, per-person cost (asks.per_person_cost), show basket
+    (asks.basket), new total vs more (set_qty), instructions / contact / time changes (turn reader details_kind; the new contact
+    values from facts contact, checked against the text), not-the-customer names (order reader).
+  * Mechanical parsing stays regex (rule 11): sizes, prices, phones, emails, zips, addresses, list lines, Slack markup, "1"/"2"
+    option numbers, internal "__" messages. Unit tests: qa/unit/model-facts.test.js.
+  * Staging lessons (Dec 5, same change): "reset" read as new_order at the age gate was HELD as the request and replayed after
+    the address (every scenario then hit "use the previous address?") — a greeting / reset / start over is nothing to hold.
+    "mostly wine" came back as serving_mix wine 65 / beer 35 (cocktails zeroed): a lean with no numbers is mix_bias only, the
+    code maps it over the kinds in play (why "most: wine"). cocktails_unnamed also when drink_types has cocktails and none
+    named. "redo the order with <address>" on a placed order is that order changed (placed_order.refers), not new_order; a new
+    "Client: / Event Date: / Head Count:" brief with "add the following" is NOT about the placed order. "make the delivery to 0"
+    is fees, never details_kind time (the time tests also require no fees reading). "do you have Macallan 18?" is a search,
+    not a recommendation. The proposal trigger stays: the wording proposes, the fact reader decides both ways below it (the
+    own-item-list guard must run on every ask — reading the trigger itself skipped it: quote emails got "How many bottles?").
+  * store-agent/shopping-agent.js lowWineTier: buildPackage's line_items is a JSON string — "(items || []).filter is not a
+    function" crashed every package with a tier warning ("system error" to the customer; Dec 5 08:00 nightly
+    event-mixers-expert, already live before this change). Parsed now; a non-list is logged, never thrown.

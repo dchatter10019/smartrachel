@@ -85,4 +85,4 @@ function isStyleLine(name) {
   return rest ? null : s;
 }
 
-module.exports = { spiritTypesIn, beerStyleIn, isStyleLine, ALL_SPIRITS: ALL };
+module.exports = { spiritTypesIn, beerStyleIn, isStyleLine, ALL_SPIRITS: ALL, STYLES };
