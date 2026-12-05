@@ -48,10 +48,12 @@ Rachel sends from rachelai@getbevvi.com. Repo: github.com/dchatter10019/smartrac
 - Wine / spirits default to 750 mL unless a size is stated; customer-named products are never budget-upgraded; stock 0
   is out of stock everywhere (docs/claude/catalog-search.md).
 
-## Current priority — turn reader handover (Dec 4)
-rachel/turn-reader.js reads every /chat message (one Sonnet 4.6 call). Step 1 done: it decides yes / no / change /
-question at the order summary (commit 2bad42c). Next, path by path, each deleting the regex readers it replaces: picks from
-a list, add-item, cart edits, the address step, proposal asks. Full history: docs/claude/model-readers.md (TURN READER).
+## Current state — the model decides every route (Dec 5)
+rachel/turn-reader.js reads every /chat message (one Sonnet 4.6 call, ~$0.004) and its checked reading decides every routing
+point: checkout, order summary, list builds, picks, add-item (incl. add vs replace), new order, offers' yes/no, saved baskets,
+address vs request, placed-order changes, checkout steps, complaints, check-again, drinks check, staff asks. Wording regex runs
+only when there is no reading, and logs "the model decides" on every disagreement. New interpretation bugs go into the
+reader's prompt / schema, never a new regex. Detail: docs/claude/model-readers.md (TURN READER HANDOVER, every route).
 
 ## Secrets (never print them)
 - /etc/rachel.env: Slack tokens, ANTHROPIC_API_KEY, GOOGLE_MAPS_API_KEY, QA_SLACK_CHANNEL, SLACK_QA_USER_TOKEN

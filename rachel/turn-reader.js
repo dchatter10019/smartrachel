@@ -26,10 +26,10 @@ intents = every thing the message does, main one first, from:
 - confirm_yes / confirm_no: yes / no to Rachel's yes-no question or offer ("sounds good", "do that", "not yet").
 - place_order: wants to check out / place the order now. At the order summary ("Shall I place this order?") "place the order", "go ahead", "submit it" = place_order AND confirm_yes.
 - edit_basket: changes lines already in the basket (remove, change a count, swap one for another product). Report them in ops.
-- pick_option: chooses one of the products Rachel listed (by number, by name, by pasting the line). Report it in ops (add or replace).
-- product_list: sends a list of products to order / build (2+ items).
+- pick_option: chooses one of the products Rachel listed (by number, by name, by pasting the line). Report it in ops (add or replace), with pick_words = the customer's words that say WHICH product ("2", "the Kendall Pinot", "the cheaper one"). When several products are listed and the message does not say which one ("put it in the cart", "add it", "yes that"), it is NOT a pick: no add / replace op — read it as answer / question (Rachel must ask which).
+- product_list: sends a list of products to order / build (2+ items) — also when it is the WHOLE new basket against an existing one ("rebuild it with only: A x2, B x1", "just these:", "here is what I want to order:" + lines). Changing a few existing lines is edit_basket.
 - event_request: describes an event to build drinks for (guests, hours, budget, drink types).
-- search: wants to see products / alternatives / something cheaper / whether something is carried.
+- search: wants to see products / alternatives / something cheaper / whether something is carried, WITHOUT asking to buy it. A product the customer wants / needs / asks for ("need a kim crawford", "I want 2 Tito's", "get me a case of Stella") is edit_basket with an add_new (or add, if shown), even when the basket is empty.
 - question: asks something (prices, totals, "is this enough?", how delivery works...) without asking for a change.
 - proposal: asks for a proposal / quote / PDF (new or regenerated).
 - order_details: gives or changes contact name / email / phone, delivery date / time, driver instructions.
@@ -48,12 +48,15 @@ ops = the basket changes the message asks for or agrees to, pointing at the numb
 - units {line, qty}: single bottles / cans counted on a PACK line ("24 bottles not 4 cases") — copy their count, never convert.
 - replace {line, product, qty?}: swap a basket line for a shown product. A pick Rachel offered "for the X replacement" / "in place of X" replaces X's line. qty only if the customer states one.
 - add {product, qty}: a shown product as a NEW line (qty = the count stated, 0 if none).
-- add_new {name, qty}: a product the customer names that is NOT in the P list (name = their words, qty 0 if none).
+- add_new {name, qty, replaces}: a product the customer names that is NOT in the P list (name = the product only, in their words — never the "instead of X" / "replace X with" part; qty 0 if none). replaces = the basket line number it takes the place of when the customer wants a swap ("Tito's instead of the Grey Goose", "switch the Josh to Kim Crawford", "go with X for the vodka" when ONE vodka line is in the basket); 0 = a new line ("add", "also", "as well", or no swap wording); -1 = a swap is wanted but it is unclear which line.
 Never invent a line or product number. A "yes" to a change Rachel offered = that change.
 The P list is in the order Rachel's last message shows the products: a bare number ("3") picks Rachel's numbered option 3 — use the P product with that name, size and price.
 A change to the event (guests, hours, budget, drink mix, which cocktails) = event_request, never order_details.
 answer = the value answering Rachel's question, copied as written ('' if none).
 quote = the few words of the customer's message that carry the main intent, copied exactly.
+saved_basket (only with the saved_basket intent) = {action: save | list | load | delete, name: the basket's WHOLE name copied exactly as the customer wrote it — every word, address and date in it; a Slack link <url|label> counts as its label; without quotes / formatting ('' if none — "save this basket" with no name, "show my saved baskets")}. load / delete only name one of "The customer's saved baskets"; a client or proposal name ("add the following to Northwind") is NOT a saved basket. "show me the basket" / "what's in my cart" is the CURRENT cart (question), not saved_basket.
+placed_order (ONLY when a "Placed order" is listed in the input) = {refers: the message is about that already-placed order ("my order", "the last order", "order #...", its id, or a change Rachel's last message invites for it), paid: the customer says they paid it, change: "items" (add / remove / swap drinks or counts) | "details" (contact, phone, email, recipient, delivery date / time, address, driver note) | "none", cancel: they want it cancelled}. A brand-new request (a new list, a new event, "a new order") is refers false.
+asks (true only when the message does it): search_again = asks Rachel to look again for something she just said she could not find ("check again", "it's in stock", "it was just added", "look again"); drinks_enough = asks whether the basket is enough for the guests or how many drinks / servings it makes ("is this enough for 40?", "how many total drinks?"); staff_price = asks the price or a quote for a bartender, sommelier, server or other staff.
 Facts (only what the message states): count, guests, hours, budget, date, time, zone, client, address.
 Answer by calling the read tool once.`;
 
@@ -61,9 +64,13 @@ const TOOL = { name: 'read', description: 'What the customer message means in th
   intents: { type: 'array', items: { type: 'string', enum: INTENTS } },
   ops: { type: 'array', items: { type: 'object', properties: {
     op: { type: 'string', enum: ['remove', 'set_qty', 'units', 'replace', 'add', 'add_new'] },
-    line: { type: 'integer' }, product: { type: 'integer' }, name: { type: 'string' }, qty: { type: 'integer' } }, required: ['op'] } },
+    line: { type: 'integer' }, product: { type: 'integer' }, name: { type: 'string' }, qty: { type: 'integer' }, replaces: { type: 'integer' } }, required: ['op'] } },
   answer: { type: 'string' },
+  saved_basket: { type: 'object', properties: { action: { type: 'string', enum: ['save', 'list', 'load', 'delete'] }, name: { type: 'string' } } },
   quote: { type: 'string' },
+  pick_words: { type: 'string' },
+  asks: { type: 'object', properties: { search_again: { type: 'boolean' }, drinks_enough: { type: 'boolean' }, staff_price: { type: 'boolean' } } },
+  placed_order: { type: 'object', properties: { refers: { type: 'boolean' }, paid: { type: 'boolean' }, change: { type: 'string', enum: ['items', 'details', 'none'] }, cancel: { type: 'boolean' } } },
   facts: { type: 'object', properties: { count: { type: 'number' }, guests: { type: 'number' }, hours: { type: 'number' }, budget: { type: 'number' },
     date: { type: 'string' }, time: { type: 'string' }, zone: { type: 'string' }, client: { type: 'string' }, address: { type: 'string' } } } },
   required: ['intents'] } };
@@ -86,15 +93,31 @@ function atConfirm(chk) {
   return null;
 }
 
+// The add-vs-replace decision for ONE product the customer names (add_new), as add-replace.js's intent:
+// {kind: 'replace_named', line} | {kind: 'new_line'} | {kind: 'unclear'} | null (no single add_new in the reading).
+function addIntent(chk, basket) {
+  if (!chk || !chk.ok) return null;
+  const adds = chk.ops.filter(o => o.op === 'add_new');
+  if (adds.length !== 1) return null;
+  const o = adds[0], li = o.replaces > 0 ? (basket || [])[o.replaces - 1] : null;
+  if (li) return { kind: 'replace_named', line: li.name || li.label, reason: 'the model read a swap for L' + o.replaces };
+  if (o.replaces === -1) return { kind: 'unclear', reason: 'the model read a swap, line unclear' };
+  return { kind: 'new_line', reason: 'the model read a new line' };
+}
+
 const money = n => '$' + (Number(n) || 0).toFixed(2);
 const qtyOf = li => Number(li && (li.qty || li.quantity)) || 1;
 const nz = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+const words = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9]+/).filter(w => w.length >= 4 && !/^(?:bottle|bottles|pack|cans|wine|with)$/.test(w));
 
 function prompt(message, ctx) {
   const b = ctx.basket || [], sh = ctx.shown || [];
   return 'Conversation step: ' + (ctx.step || 'ready') + '\n\nRachel\'s last message:\n"""\n' + String(ctx.lastReply || '(none)').slice(-2500) + '\n"""\n\nBasket:\n'
     + (b.length ? b.map((li, i) => 'L' + (i + 1) + ': ' + qtyOf(li) + 'x ' + String(li.name || li.label || '') + ' — ' + money(li.price) + ' ea').join('\n') : '(empty)')
     + '\n\nProducts Rachel just showed or offered:\n' + (sh.length ? sh.map((p, i) => 'P' + (i + 1) + ': ' + p.name + (p.price ? ' — ' + money(p.price) : '')).join('\n') : '(none)')
+    + (ctx.saved && ctx.saved.length ? '\n\nThe customer\'s saved baskets: ' + ctx.saved.map(n => '"' + n + '"').join(', ') : '')
+    + (ctx.kept ? '\n\nAn earlier proposal for client "' + ctx.kept + '" (not a saved basket)' : '')
+    + (ctx.placed ? '\n\nPlaced order: #' + ctx.placed.id + ' — ' + (ctx.placed.lines || []).map(li => qtyOf(li) + 'x ' + String(li.name || '')).join('; ') : '')
     + '\n\nCustomer message:\n"""\n' + String(message).slice(0, 3000) + '\n"""';
 }
 
@@ -145,9 +168,17 @@ function check(r, message, ctx = {}) {
     if (['replace', 'add'].includes(o.op) && !(o.product >= 1 && o.product <= sh.length)) problems.push(o.op + ' P' + o.product + ': no such product');
     if (['set_qty', 'units'].includes(o.op) && !(o.qty >= 1 && o.qty <= 2000)) problems.push(o.op + ' qty ' + o.qty);
     if (o.op === 'add_new' && !String(o.name || '').trim()) problems.push('add_new with no name');
+    if (o.op === 'add_new' && o.replaces != null && !(o.replaces >= -1 && o.replaces <= b.length)) problems.push('add_new replaces L' + o.replaces + ': no such line');
+    if (o.op === 'add_new' && String(o.name || '').trim() && nz(message).indexOf(nz(String(o.name).replace(/^(?:the|a|an)\s+/i, ''))) < 0 && !words(o.name).some(w => nz(message).includes(w))) problems.push('add_new "' + o.name + '" not in the message');
   }
   if (r.quote && nz(message).indexOf(nz(r.quote)) < 0) problems.push('quote not in the message');
-  return { ok: !problems.length, problems, intents, ops };
+  // A pick of a listed product among several must say which: the words that do are the customer's (rule 11: the model reads, the code checks).
+  if ((ctx.shown || []).length > 1 && ops.some(o => (o.op === 'add' || o.op === 'replace') && o.product > 0)) {
+    const pw = String(r.pick_words || '').trim();
+    if (!pw) problems.push('a pick among ' + ctx.shown.length + ' listed products with no words saying which');
+    else if (nz(message).indexOf(nz(pw)) < 0) problems.push('pick_words not in the message');
+  }
+  return { ok: !problems.length, problems, intents, ops, placed_order: (ctx.placed && r.placed_order && typeof r.placed_order === 'object') ? { refers: !!r.placed_order.refers, paid: !!r.placed_order.paid, change: ['items', 'details'].includes(r.placed_order.change) ? r.placed_order.change : 'none', cancel: !!r.placed_order.cancel } : null, asks: { search_again: !!(r.asks && r.asks.search_again), drinks_enough: !!(r.asks && r.asks.drinks_enough), staff_price: !!(r.asks && r.asks.staff_price) }, answer: String(r.answer || ''), quote: String(r.quote || ''), saved_basket: (r.saved_basket && typeof r.saved_basket === 'object' && r.saved_basket.action) ? { action: String(r.saved_basket.action), name: String(r.saved_basket.name || '').trim() } : null, facts: (r.facts && typeof r.facts === 'object') ? r.facts : {} };
 }
 
 // What the code did, as basket changes: before/after line lists -> {removed, changed, added}.
@@ -162,7 +193,6 @@ function basketDiff(before, after) {
 }
 
 const sameProduct = (p, li) => !!(p && li) && ((p.product_id && li.product_id && String(p.product_id) === String(li.product_id)) || nz(p.name) === nz(li.name));
-const words = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[^a-z0-9]+/).filter(w => w.length >= 4 && !/^(?:bottle|bottles|pack|cans|wine|with)$/.test(w));
 
 // Compare a checked reading with the turn's outcome. out: { basketAfter, stateIn, stateOut, action }.
 // -> [{ kind, detail }] — empty = agree.
@@ -262,4 +292,4 @@ function orderByReply(shown, lastReply) {
   return (shown || []).map((p, k) => ({ p, k, at: pos(p) })).sort((a, b) => (a.at - b.at) || (a.k - b.k)).map(x => x.p);
 }
 
-module.exports = { orderByReply, read, check, compare, basketDiff, shadow, enabled, mode, INTENTS, FILE, prompt, deciding, atConfirm };
+module.exports = { orderByReply, read, check, compare, basketDiff, shadow, enabled, mode, INTENTS, FILE, prompt, deciding, atConfirm, addIntent };

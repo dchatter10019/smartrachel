@@ -123,3 +123,33 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   channel (Slack, WhatsApp, rachel_chat; email orders keep the order reader). Cost: ~$0.004 a message for every message (was
   customers only). Scenario 232 ("hmm hold on — is there a cheaper Kim Crawford?" = question, "looks great, ship it" = yes); 227.
   Next: picks from a list, add-item, cart edits, the address step, proposal asks — each deletes the patterns it replaces.
+- TURN READER HANDOVER, every route (Dec 5, DC: "No more regex.. the LLM parses all conversations, finds the intent and calls
+  appropriate tools ... do all of the steps and dont ask"). server.js readTurn(sessionKey, message) = the checked reading of the
+  message the code is about to act on (a held / replayed message is read then, with the current state; a message the CODE wrote
+  after deciding — a taken offer continuing as "place the order", a yes at the summary — is recorded with that decision,
+  codeMessage, never re-read). Every route below decides on the reading; the old wording patterns run ONLY when there is no
+  reading (TURN_READER=off / timeout / failed check) and every disagreement is logged "... the model decides":
+  checkout start (place_order, not a product_list; [order] the model read a checkout / no checkout); classifier routes must agree
+  with the reading ([classify] X NOT routed — the model read ...); a product list built in code ([list-build] NOT built in code —
+  the model read ...) and the edit reader's list skip; new order / start over + the "should it go to X again?" yes / no
+  ([new-order]); every CTA yes / no ([cta] ... the model decides); saved baskets — command + name via the reader's
+  saved_basket {action, name} (name must be in the message), the name answer, the "new order or saved basket?" choice, list /
+  load at the age and address steps ([saved-basket] the model read ...); address vs drinks request at the address question
+  ([addr] the turn reader read ...); add-item — ONE add_new = the product searched, its count, and add_new.replaces = the
+  add-vs-replace decision (L# / 0 new line / -1 unclear -> add-replace.js), 2+ products or other changes = the model's turn
+  ([add-item] the model read ONE product / NOT routed); list picks (single: product, add / replace which line, count; several:
+  [multi-pick] the model read ...); complaints recorded from the reading (async, [feedback]); a PLACED order — refers / paid /
+  change items|details / cancel from the reader's placed_order (ctx.placed lists the order; server.js placedOrderRead,
+  [order-change] ... the model decides), the email replacement's item change; checkout contact / tip steps: answer vs command
+  ([order] at the <step> step the model read ..., [tip]); email quote edits never act when the reading has no basket change
+  ([quote-edits] NOT applied); "check again", "is this enough?" + its top-up yes, bartender / sommelier price asks via the
+  reader's asks {search_again, drinks_enough, staff_price} ([recheck] / [drinks-check] / [staff-quote] the model read ...).
+  Already model-first before: order summary (step 1), fact reader (fees, dates, proposal ask, bottle price, cheaper), edit
+  reader, order reader. Regex stays for mechanical parsing (list LINES once the model says it is a list, sizes, prices, Slack
+  markup, phones, zips) and age (parseAgeAnswer). Scenario 233, qa/unit/turn-reader.test.js.
+  Reader context added: the customer's saved basket names + a kept proposal's client (a client name is never "load <basket>":
+  kept-proposal-resumed), the placed order. Checks added: a pick among 2+ listed products needs pick_words from the message
+  ("Put it in the cart" guessed #1 on staging — add-listed-by-partial-name); add_new's name must be in the message; a wanted
+  product ("need a kim crawford") is edit_basket add_new, not search; "rebuild it with only: A, B" is a product_list. Gate
+  details learned on staging: a question at the tip step stays in the tip step; "yes" to "should it go to X again?" may also
+  carry the address intent; one pick of a listed product by name routes add-item (listed-name).

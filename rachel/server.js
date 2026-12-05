@@ -1739,6 +1739,57 @@ async function turnReading(sessionKey, message) {
   if (!chk.ok) { console.log('[turn-reader] reading NOT used — ' + chk.problems.join('; ')); return null; }
   return chk;
 }
+// readTurn (rule 11): the checked reading of the message the code is about to act on. When the turn replaced the message (a held
+// request replayed after the age / address step, a pick answered), the model reads THAT message now with the current state.
+// null = no reading (switched off / timeout / failed the check) -> the caller's pattern fallback, which it logs.
+async function readTurn(sessionKey, message) {
+  const TR = require('./turn-reader.js');
+  if (!TR.deciding() || !message || /^__/.test(String(message))) return null;
+  const t = TURN_READING.get(String(sessionKey));
+  if (!t || t.msg !== message) {
+    try {
+      const st = flowState[sessionKey] || {};
+      let b0 = []; try { b0 = JSON.parse(st.lastLineItems || '[]') || []; } catch (e) {}
+      let sh0 = []; try { if (st.lastShownAt && Date.now() - st.lastShownAt < 6 * 3600000) sh0 = JSON.parse(st.lastShownProducts || '[]') || []; } catch (e) {}
+      const lr0 = String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || '');
+      const ctx = { step: events.stateLabel(st), lastReply: lr0, basket: b0, shown: TR.orderByReply(require('./edit-reader.js').shownFor(sh0, lr0, st.pendingAddOffer || null), lr0), qa: !!st.qa, placed: placedForReader(st), saved: (t && t.ctx && t.ctx.saved) || [], kept: (st.keptProposal && st.keptProposal.client) || '' };
+      TURN_READING.set(String(sessionKey), { msg: message, ctx, p: TR.read(message, ctx) });
+    } catch (e) { console.log('[turn-reader] replayed message not read: ' + e.message); return null; }
+  }
+  return turnReading(sessionKey, message);
+}
+// A message the CODE wrote for itself after deciding (a taken offer continuing as "place the order", a yes at the summary): its
+// reading is that decision — never sent to the model again.
+function codeMessage(sessionKey, message, intents) {
+  const t = TURN_READING.get(String(sessionKey));
+  const r = { intents, ops: [], quote: '' };
+  TURN_READING.set(String(sessionKey), { msg: message, ctx: (t && t.ctx) || {}, p: Promise.resolve(r), code: true });
+}
+// The customer's saved basket names, for the turn reader (a name it reads must be one of them).
+function savedNamesForReader(who) { try { return require('./saved-baskets.js').list(who).map(b => b.name).slice(0, 20); } catch (e) { return []; } }
+// The placed order the turn reader is told about (its id + lines), while it can still be changed.
+function placedForReader(st) {
+  const po = st && st.placedOrder;
+  if (!po || po.resolved || !po.order_id) return null;
+  let lines = po.line_items || []; if (typeof lines === 'string') { try { lines = JSON.parse(lines); } catch (e) { lines = []; } }
+  return { id: po.order_id, lines: (Array.isArray(lines) ? lines : []).slice(0, 30) };
+}
+// What a message says about the PLACED order: the model's reading (rule 11), else placed-order-msg.js's patterns (logged).
+// -> { names, paid, kind ('paid' | 'paid_items' | 'details' | null), change, items, cancel, by }
+async function placedOrderRead(sessionKey, message, po) {
+  const POMr = require('./placed-order-msg.js');
+  const patt = { names: POMr.namesOrder(message, po && po.order_id), paid: POMr.paidClaim(message), kind: POMr.classify(message), change: POMr.requestSentences(message).length > 0 && (POMr.classify(message) !== null || POMr.changeRequest(message)), items: POMr.itemChange(message), cancel: ORDER_CANCEL.test(message), by: 'patterns' };
+  const tr = await readTurn(sessionKey, message);
+  const r = tr && tr.placed_order;
+  if (!r) return patt;
+  const kind = r.paid ? (r.change === 'items' ? 'paid_items' : 'paid') : r.change === 'details' ? 'details' : null;
+  const out = { names: r.refers, paid: r.paid, kind, change: r.refers && (r.change !== 'none' || r.paid), items: r.change === 'items', cancel: r.cancel, by: 'model' };
+  const diff = ['names', 'paid', 'kind', 'change', 'items', 'cancel'].filter(k => !!out[k] !== !!patt[k] || (k === 'kind' && out.kind !== patt.kind));
+  if (diff.length) console.log('[order-change] placed order ' + (po && po.order_id) + ': the model read ' + JSON.stringify(r) + ', the patterns differ on ' + diff.join(', ') + ' — the model decides');
+  return out;
+}
+// The model's yes / no on a reading: true / false / null (no decision).
+function readsIntent(chk, ...intents) { return !!(chk && chk.intents.some(i => intents.includes(i))); }
 function threadEventDate(sessionKey) {
   const ED = require('./event-date.js');
   const list = threadCustomerEmails(sessionKey);
@@ -1759,8 +1810,15 @@ async function callRachel({ sessionKey, message, context, format, gbrainContext,
   let scriptedToolCall = null;
   try {
     const stS = getState(sessionKey);
-    const named = !onProposalGenerated && !alreadyConfirmed && !/^email-/.test(String(sessionKey || '')) && !(context && context.email_subject)
+    let named = !onProposalGenerated && !alreadyConfirmed && !/^email-/.test(String(sessionKey || '')) && !(context && context.email_subject)
       && stS.step === 'ready' && stS.zip && !stS.orderStep && !stS.proposalStep && !(stS.eventParams && stS.eventParams.guests) ? OW.listItems(message, { emptyBasket: cartEmpty(stS) }) : null;
+    // The MODEL decides whether the message IS only a product list (rule 11); listItems only reads its lines (mechanical).
+    if (named) {
+      const trB = await readTurn(sessionKey, message);
+      const onlyList = trB && trB.intents[0] === 'product_list' && !readsIntent(trB, 'event_request', 'proposal', 'search', 'complaint', 'pick_option');   // "show me the basket first" / "do not order yet" ride along
+      if (trB && !onlyList) { console.log('[list-build] NOT built in code — the model read ' + trB.intents.join('+') + ' (the model handles the message)'); named = null; }
+      else if (!trB) console.log('[list-build] no model reading — the list patterns decide');
+    }
     if (named) {
       const uncounted = named.uncounted || 0;
       scriptedToolCall = { name: 'ShoppingAgent', input: { intent: 'custom_list', zip: stS.zip, email: email || '', named_products: named.slice() } };
@@ -2710,8 +2768,19 @@ app.post('/chat', async (req, res) => {
         }
         message = fl.rest;   // the rest of the message is handled as usual
       } else {
-        const c = FB.correctionIn(message), u = c ? '' : FB.unhappyIn(message);
-        if (c || u) FB.record({ kind: c ? 'correction' : 'unhappy', source: 'live', session: sessionKey, who, channel: format, text: c || u, message: String(message).slice(0, 1500), rachel_said: lastSaid, qa: isQA });
+        // THE MODEL DECIDES (rule 11) whether the customer is unhappy / correcting Rachel (turn reader complaint), recorded when the
+        // reading arrives (no wait); correctionIn / unhappyIn are the fallback with no reading.
+        const msgF = message;
+        readTurn(sessionKey, msgF).then(trF => {
+          const cP = FB.correctionIn(msgF), uP = cP ? '' : FB.unhappyIn(msgF);
+          let kind = cP ? 'correction' : uP ? 'unhappy' : '', text = cP || uP;
+          if (trF) {
+            const isC = readsIntent(trF, 'complaint');
+            if (isC !== !!kind) console.log('[feedback] the model read ' + (isC ? 'a complaint' : 'no complaint') + ' (' + trF.intents.join('+') + '), the patterns ' + (kind || 'none') + ' — the model decides');
+            kind = isC ? (cP ? 'correction' : 'unhappy') : ''; text = isC ? (cP || uP || (trF.quote || String(msgF).slice(0, 300))) : '';
+          }
+          if (kind) FB.record({ kind, source: 'live', session: sessionKey, who, channel: format, text, message: String(msgF).slice(0, 1500), rachel_said: lastSaid, qa: isQA });
+        }).catch(e => console.log('[feedback] not recorded: ' + e.message));
       }
       {
         const stP = getState(sessionKey);
@@ -2845,7 +2914,7 @@ app.post('/chat', async (req, res) => {
         let b0 = []; try { b0 = JSON.parse(evSt0.lastLineItems || '[]') || []; } catch (e) {}
         let sh0 = []; try { if (evSt0.lastShownAt && Date.now() - evSt0.lastShownAt < 6 * 3600000) sh0 = JSON.parse(evSt0.lastShownProducts || '[]') || []; } catch (e) {}
         const lr0 = String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || '');
-        const trCtx = { step: evIn, lastReply: lr0, basket: b0, shown: TR.orderByReply(require('./edit-reader.js').shownFor(sh0, lr0, evSt0.pendingAddOffer || null), lr0), qa: !!isQA };
+        const trCtx = { step: evIn, lastReply: lr0, basket: b0, shown: TR.orderByReply(require('./edit-reader.js').shownFor(sh0, lr0, evSt0.pendingAddOffer || null), lr0), qa: !!isQA, placed: placedForReader(evSt0), saved: savedNamesForReader(email || ('session:' + sessionKey)), kept: (evSt0.keptProposal && evSt0.keptProposal.client) || '' };
         TURN_READING.set(String(sessionKey), { msg: evMsg, ctx: trCtx, p: TR.read(evMsg, trCtx) });   // started now, in parallel with the turn
         if (TR.enabled(isQA)) trShadow = (ev) => TR.shadow(evMsg, trCtx, () => {
           const stA = flowState[sessionKey]; let bA = []; try { bA = JSON.parse((stA && stA.lastLineItems) || '[]') || []; } catch (e) {}
@@ -3253,9 +3322,15 @@ app.post('/chat', async (req, res) => {
       return res.json({ text: AGE_BYE, response: AGE_BYE });
     }
     // Saved-basket LIST before an address is known (saved-baskets.js): the list needs no store. Load still needs the address.
-    const sbListBeforeAddress = (t) => {
+    const sbListBeforeAddress = async (t) => {
       try {
-        const SB = require('./saved-baskets.js'), c = t && SB.parse(t);
+        const SB = require('./saved-baskets.js');
+        let c = t && SB.parse(t);
+        // the model decides "show my saved baskets" (rule 11); parse() is the fallback with no reading
+        const trSL = t ? await readTurn(sessionKey, t) : null;
+        if (trSL) { const r = readsIntent(trSL, 'saved_basket') && trSL.saved_basket; const isL = !!(r && r.action === 'list');
+          if (isL !== !!(c && c.kind === 'list')) console.log('[saved-basket] list: the model read ' + trSL.intents.join('+') + (r ? ' ' + r.action : '') + ', the patterns ' + JSON.stringify(c) + ' — the model decides');
+          c = isL ? { kind: 'list' } : null; }
         if (!c || c.kind !== 'list') return '';
         const who = email || ('session:' + sessionKey);
         console.log('[saved-basket] list for ' + who + ' before the delivery address: ' + SB.list(who).length + ' basket(s)');
@@ -3300,7 +3375,7 @@ app.post('/chat', async (req, res) => {
         }
         // A held / carried "show my saved baskets" needs no store: answered now, the address is asked only when one is
         // loaded (Nov 21, DC on Slack: "show me all the baskets" -> fresh start -> "yes" -> "What is your delivery address?").
-        { const lt = sbListBeforeAddress(state.pendingIntent) || sbListBeforeAddress(stripAgeAnswer(message));
+        { const [lt1, lt2] = await Promise.all([sbListBeforeAddress(state.pendingIntent), stripAgeAnswer(message) ? sbListBeforeAddress(stripAgeAnswer(message)) : '']); const lt = lt1 || lt2;
           if (lt && state.step !== 'ready') { state.pendingIntent = null; saveFlowState(); console.log('[saved-basket] list answered after the age question — no address needed'); return res.json({ text: lt, response: lt }); } }
         if (state.step !== 'ready') {
           const heldL = [state.pendingIntent, stripAgeAnswer(message)].find(t => t && sbAdoptAddress(t));
@@ -3381,7 +3456,18 @@ app.post('/chat', async (req, res) => {
       // The answer to "new order, or a saved basket?" (sbChoiceText, asked after the age question / in the greeting).
       if (state.savedChoice) {
         const SBc = require('./saved-baskets.js'), whoC = email || ('session:' + sessionKey);
-        const ans = (Date.now() - state.savedChoice < 60 * 60000) ? SBc.choiceAnswer(message, whoC) : null;
+        let ans = (Date.now() - state.savedChoice < 60 * 60000) ? SBc.choiceAnswer(message, whoC) : null;
+        // THE MODEL DECIDES (rule 11): new order / load <name> / list, from the turn reader; choiceAnswer is the fallback.
+        const trCh = (Date.now() - state.savedChoice < 60 * 60000) ? await readTurn(sessionKey, message) : null;
+        if (trCh) {
+          const sbR = readsIntent(trCh, 'saved_basket') ? trCh.saved_basket : null;
+          const nameR = (sbR && sbR.name) || (readsIntent(trCh, 'answer') ? trCh.answer : '');
+          const fR = nameR ? SBc.find(whoC, SBc.cleanName(SBc.unwrap(nameR))) : {};
+          const ansM = readsIntent(trCh, 'new_order') ? { kind: 'new' } : fR.entry ? { kind: 'load', name: fR.entry.name }
+            : (sbR && (sbR.action === 'list' || sbR.action === 'load')) ? { kind: 'list' } : null;
+          if (JSON.stringify(ansM) !== JSON.stringify(ans)) console.log('[saved-basket] choice: the model read ' + trCh.intents.join('+') + ' -> ' + JSON.stringify(ansM) + ', the patterns ' + JSON.stringify(ans) + ' — the model decides');
+          ans = ansM;
+        }
         state.savedChoice = null; saveFlowState();
         console.log('[saved-basket] choice answer ' + JSON.stringify(message.slice(0, 60)) + ' -> ' + (ans ? ans.kind + (ans.name ? ' "' + ans.name + '"' : '') : 'none — handled as usual'));
         if (ans && ans.kind === 'new') {
@@ -3395,10 +3481,15 @@ app.post('/chat', async (req, res) => {
         }
         if (ans && ans.kind === 'load') { message = 'load ' + ans.name; msgLower = message.toLowerCase(); }
       }
-      const lt = sbListBeforeAddress(message);
+      const lt = await sbListBeforeAddress(message);
       if (lt) { console.log('[saved-basket] list answered at the address step (' + state.step + ') — no address needed'); return res.json({ text: lt, response: lt }); }
       // "load X" here needs the address first: held, replayed once the address is in (it was dropped: "How can I help?").
       let sbL = null; try { sbL = require('./saved-baskets.js').parse(message); } catch (e) {}
+      { const trAL = await readTurn(sessionKey, message);   // the model decides a "load X" here (rule 11); parse() is the fallback
+        if (trAL) { const r = readsIntent(trAL, 'saved_basket') && trAL.saved_basket; const nmL = r && r.action === 'load' ? require('./saved-baskets.js').cleanName(require('./saved-baskets.js').unwrap(r.name || '')) : '';
+          const m2 = nmL ? { kind: 'load', name: nmL } : null;
+          if (JSON.stringify(m2) !== JSON.stringify(sbL && sbL.kind === 'load' ? { kind: 'load', name: sbL.name } : null)) console.log('[saved-basket] address step: the model read ' + JSON.stringify(m2) + ', the patterns ' + JSON.stringify(sbL) + ' — the model decides');
+          sbL = m2; } }
       if (sbL && sbL.kind === 'load' && sbAdoptAddress(message)) { /* ready at the saved address — the load runs below */ }
       else if (sbL && sbL.kind === 'load' && state.step === 'addr_new') {
         state.pendingIntent = message; saveFlowState();
@@ -3585,6 +3676,16 @@ app.post('/chat', async (req, res) => {
         console.log('[addr] the model read ' + JSON.stringify(message).slice(0, 60) + ' as ' + (modelLike ? 'an address' : 'a request') + (fa.delivery_address ? ' (' + JSON.stringify(fa.delivery_address).slice(0, 60) + ')' : ''));
         addrLike = modelLike;
         addrModelReq = !modelLike;
+      }
+    }
+    // THE TURN READER decides address vs drinks request at the address question (rule 11): an address intent = address-like; a
+    // request (list / event / search / proposal / edit) with no address = held as the request. The checks above are the fallback.
+    if (['addr', 'addr_new'].includes(state.step)) {
+      const trA = await readTurn(sessionKey, message);
+      if (trA) {
+        const isAddr = readsIntent(trA, 'address'), isReq = !isAddr && readsIntent(trA, 'product_list', 'event_request', 'search', 'proposal', 'edit_basket', 'pick_option', 'saved_basket');
+        if (isAddr && !addrLike) { console.log('[addr] the turn reader read an address (' + trA.intents.join('+') + ') — address-like'); addrLike = true; addrModelReq = false; }
+        else if (isReq && addrLike && !strongAddr) { console.log('[addr] the turn reader read a request (' + trA.intents.join('+') + '), not an address — held'); addrLike = false; addrModelReq = true; }
       }
     }
     if ((['addr', 'addr_new'].includes(state.step) || (state.orderStep === 'confirm' && /\b(address|deliver to|delivery location)\b/i.test(message)))
@@ -3845,7 +3946,12 @@ app.post('/chat', async (req, res) => {
     // "check again / search again / it's in stock / it just got added" within 30 min of a not-found search runs that
     // request again (the catalog changes) and the model is told to search, never to refuse.
     if (state.step === 'ready' && !state.orderStep && state.notFoundAsk && state.notFoundAsk.message && Date.now() - state.notFoundAsk.at < 30 * 60e3 &&
-        require('./recheck.js').isRecheck(message)) {
+        await (async () => {   // the model decides "look again" (rule 11); recheck.js's words are the fallback with no reading
+          const p = require('./recheck.js').isRecheck(message), tr = await readTurn(sessionKey, message);
+          if (!tr) return p;
+          if (tr.asks.search_again !== !!p) console.log('[recheck] the model read ' + (tr.asks.search_again ? 'a search-again ask' : 'no search-again ask') + ', the patterns ' + (p ? 'one' : 'none') + ' — the model decides');
+          return tr.asks.search_again;
+        })()) {
       const nfR = state.notFoundAsk;
       console.log('[recheck] ' + JSON.stringify(message) + ' — searching again for the earlier not-found request: ' + JSON.stringify(nfR.message).slice(0, 120));
       state.recheckSearch = nfR.message;
@@ -3858,16 +3964,38 @@ app.post('/chat', async (req, res) => {
     if (state.step === 'ready' && state.orderStep !== 'placing' && !/^__/.test(message)) {
       const SB = require('./saved-baskets.js');
       const who = email || ('session:' + sessionKey);
-      let sbCmd = SB.parse(message), sbClaimGuard = false;
+      // THE MODEL DECIDES (rule 11): a saved-basket command and its name come from the turn reader (saved_basket {action, name});
+      // the name must be in the customer's words. SB.parse is the fallback with no reading.
+      const sbP = SB.parse(message), trSB = await readTurn(sessionKey, message);
+      let sbCmd = sbP, sbClaimGuard = false;
+      if (trSB) {
+        const sbR = readsIntent(trSB, 'saved_basket') ? trSB.saved_basket : null;
+        if (!sbR) sbCmd = null;
+        else {
+          let nmR = SB.cleanName(SB.unwrap(sbR.name || ''));
+          const nzS = x => String(x || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+          if (nmR && nzS(SB.unwrap(message)).indexOf(nzS(nmR)) < 0) { console.log('[saved-basket] the model\'s name ' + JSON.stringify(nmR) + ' is not in the message — ' + (sbP && sbP.kind === sbR.action ? 'the patterns\' name used' : 'no name')); nmR = sbP && sbP.kind === sbR.action ? sbP.name : ''; }
+          if (nmR && sbP && sbP.kind === sbR.action && sbP.name && sbP.name.toLowerCase().includes(nmR.toLowerCase()) && sbP.name.length > nmR.length) nmR = sbP.name;   // the whole name as typed (a Slack link label inside it)
+          sbCmd = sbR.action === 'list' ? { kind: 'list' } : { kind: sbR.action, name: nmR, explicit: true };
+          if ((sbR.action === 'load' || sbR.action === 'delete') && nmR && !SB.find(who, nmR).entry && !(sbP && sbP.kind === sbR.action)) { console.log('[saved-basket] the model read ' + sbR.action + ' ' + JSON.stringify(nmR) + ' but no saved basket has that name — not a saved-basket command'); sbCmd = null; }
+          if ((sbR.action === 'load' || sbR.action === 'delete') && !nmR) sbCmd = { kind: 'list' };
+        }
+        if (JSON.stringify(sbCmd && [sbCmd.kind, sbCmd.name || '']) !== JSON.stringify(sbP && [sbP.kind, sbP.name || ''])) console.log('[saved-basket] the model read ' + JSON.stringify(sbCmd) + ', the patterns ' + JSON.stringify(sbP) + ' — the model decides');
+      }
       if (!sbCmd && state.pendingSaveName) {
-        const nmA = (Date.now() - (state.pendingSaveName.at || 0) < 30 * 60000) ? SB.nameAnswer(message) : '';
+        let nmA = (Date.now() - (state.pendingSaveName.at || 0) < 30 * 60000) ? SB.nameAnswer(message) : '';
+        if (nmA && trSB) {   // the model decides whether the message answers "what should I call it?" (rule 11)
+          const ansR = readsIntent(trSB, 'answer') && !readsIntent(trSB, 'product_list', 'edit_basket', 'question', 'search', 'event_request') ? SB.cleanName(SB.unwrap(trSB.answer || '')) : '';
+          if (!ansR) { console.log('[saved-basket] the model read ' + trSB.intents.join('+') + ' — not the basket\'s name'); nmA = ''; }
+          else if (ansR !== nmA && !nmA.toLowerCase().includes(ansR.toLowerCase()) && String(SB.unwrap(message)).toLowerCase().includes(ansR.toLowerCase())) { console.log('[saved-basket] name: the model read ' + JSON.stringify(ansR) + ', the patterns ' + JSON.stringify(nmA) + ' — the model decides'); nmA = ansR; }
+        }
         state.pendingSaveName = null; saveFlowState();
         if (nmA) sbCmd = { kind: 'save', name: nmA };
         else {
           console.log('[saved-basket] name question NOT answered — ' + JSON.stringify(message.slice(0, 60)) + ' goes on as a normal message');
           sbClaimGuard = true;
         }
-      } else if (!sbCmd && SB.asksSave(message)) {
+      } else if (!sbCmd && (trSB ? (readsIntent(trSB, 'saved_basket') && !!trSB.saved_basket && trSB.saved_basket.action === 'save') : SB.asksSave(message))) {
         // Dec 3 (DC on Slack): "save the basket *EY - May 5 2027 - v2*" was not read as a save; the model said "saved" twice and
         // nothing was saved. Any save wording the code didn't take gets the same guard.
         console.log('[saved-basket] save wording NOT read as a command — ' + JSON.stringify(message.slice(0, 80)) + ' goes on; a "saved" claim in the reply will be replaced');
@@ -4234,7 +4362,11 @@ app.post('/chat', async (req, res) => {
     // "create a new menu / new order" mid-checkout or mid-proposal leaves that flow first (DC, Oct 28) — it restarted the
     // checkout of the OLD basket ("explicit re-request").
     const NEW_ORDER = /\b(?:new|separate|another|different|second|fresh) (?:order|menu|basket|cart)\b|\bstart (?:a )?(?:new|fresh|over)\b/i;
-    if (state.step === 'ready' && (state.orderStep || state.proposalStep) && state.orderStep !== 'placing' && state.address && NEW_ORDER.test(message)) {
+    // THE MODEL DECIDES (rule 11): a new / separate order or start over = turn reader new_order; NEW_ORDER is the fallback.
+    const trNew = state.step === 'ready' ? await readTurn(sessionKey, message) : null;
+    const newOrderAsk = trNew ? readsIntent(trNew, 'new_order') : NEW_ORDER.test(message);
+    if (trNew && newOrderAsk !== NEW_ORDER.test(message)) console.log('[new-order] the model read ' + (newOrderAsk ? 'a new order' : 'no new order') + ' (' + trNew.intents.join('+') + '), the patterns ' + (newOrderAsk ? 'none' : 'a new order') + ' — the model decides');
+    if (state.step === 'ready' && (state.orderStep || state.proposalStep) && state.orderStep !== 'placing' && state.address && newOrderAsk) {
       console.log('[new-order] asked during ' + (state.orderStep ? 'checkout (' + state.orderStep + ')' : 'the proposal flow (' + state.proposalStep + ')') + ' — leaving it: ' + JSON.stringify(message).slice(0, 60));
       state.orderStep = null; state.orderData = null; state.proposalStep = null;
     }
@@ -4252,8 +4384,12 @@ app.post('/chat', async (req, res) => {
             else console.log('[new-order] zip-less address NOT geocoded: ' + JSON.stringify(nz));
           }
         }
-        const yesA = /^\s*(?:yes|yep|yeah|yup|y|sure|correct|same|same (?:one|address|place)|that'?s (?:right|correct|fine)|ok(?:ay)?|use (?:it|that|the (?:old|same|previous) (?:one|address))|the (?:old|same|previous) (?:one|address)|keep it|please do)\b/i.test(message) && !/\b(?:no|not|different|change|new)\b/i.test(message);
-        const noA = !addrIn && /^\s*(?:no|nope|nah|different|change it|a different (?:one|address)|new (?:one|address)|not (?:that|the same))\b/i.test(message);
+        const yesAP = /^\s*(?:yes|yep|yeah|yup|y|sure|correct|same|same (?:one|address|place)|that'?s (?:right|correct|fine)|ok(?:ay)?|use (?:it|that|the (?:old|same|previous) (?:one|address))|the (?:old|same|previous) (?:one|address)|keep it|please do)\b/i.test(message) && !/\b(?:no|not|different|change|new)\b/i.test(message);
+        const noAP = !addrIn && /^\s*(?:no|nope|nah|different|change it|a different (?:one|address)|new (?:one|address)|not (?:that|the same))\b/i.test(message);
+        // The yes / no to "should it go to X again?" is the model's (rule 11); the word patterns are the fallback with no reading.
+        const yesA = !addrIn && (trNew ? readsIntent(trNew, 'confirm_yes') && !readsIntent(trNew, 'confirm_no') : yesAP);   // "yes" here confirms the address: an address intent with no address in it is that yes
+        const noA = !addrIn && (trNew ? readsIntent(trNew, 'confirm_no') : noAP);
+        if (trNew && (yesA !== !!yesAP || noA !== !!noAP)) console.log('[new-order] address question: the model read ' + trNew.intents.join('+') + ', the patterns ' + (yesAP ? 'yes' : noAP ? 'no' : 'neither') + ' — the model decides');
         const held = state.newOrderHeld || '';
         if (yesA) {
           state.newOrderAddrAsk = false; state.newOrderHeld = ''; saveFlowState();
@@ -4274,7 +4410,7 @@ app.post('/chat', async (req, res) => {
           const rA = 'Before we start — should this order go to ' + bA + state.address + bA + ' again? Reply "yes", or send the new address.';
           return res.json({ text: rA, response: rA });
         }
-      } else if (NEW_ORDER.test(message) && !addrIn && !((/^email-/.test(sessionKey) || (context && context.email_subject)) && EO.isOrderCommand(message) && (() => { try { return JSON.parse(state.lastLineItems || '[]').length > 0; } catch (e) { return false; } })())) {
+      } else if (newOrderAsk && !addrIn && !((/^email-/.test(sessionKey) || (context && context.email_subject)) && EO.isOrderCommand(message) && (() => { try { return JSON.parse(state.lastLineItems || '[]').length > 0; } catch (e) { return false; } })())) {
         // (An email "please create a new order" for the thread's quote is an order command, not a fresh start.)
         let cartN0 = 0; try { cartN0 = JSON.parse(state.lastLineItems || '[]').length; } catch (e) {}
         if (state.placedOrder && !state.placedOrder.resolved) {
@@ -4305,7 +4441,7 @@ app.post('/chat', async (req, res) => {
     // on Slack, order BEVVI-AI-INFO-20261116-010951). Email threads keep their own placed-order path.
     let placedOrderAddr = false;
     { const poA = state.placedOrder; let cartA = 0; try { cartA = JSON.parse(state.lastLineItems || '[]').length; } catch (e) {}
-      if (poA && !poA.resolved && cartA === 0 && !/^email-/.test(sessionKey) && !(context && context.email_subject) && POM.namesOrder(message, poA.order_id)) {
+      if (poA && !poA.resolved && cartA === 0 && !/^email-/.test(sessionKey) && !(context && context.email_subject) && (await placedOrderRead(sessionKey, message, poA)).names) {
         placedOrderAddr = true; console.log('[addr] message names the placed order ' + poA.order_id + ' — the address goes to that order, not the cart: ' + JSON.stringify(message).slice(0, 80));
       } }
     if (state.step === 'ready' && !state.orderStep && !state.proposalStep && !placedOrderAddr) {
@@ -4721,10 +4857,10 @@ app.post('/chat', async (req, res) => {
     if ((/^email-/.test(sessionKey) || (context && context.email_subject)) && state.step === 'ready' && state.placedOrder && !state.placedOrder.resolved && !state.orderStep && !state.proposalStep && !isInternalMsgEarly(message)) {
       const poX = state.placedOrder;
       let cartX = 0, itemsX = []; try { cartX = JSON.parse(state.lastLineItems || '[]').length; itemsX = JSON.parse(poX.line_items || '[]'); } catch (e) {}
-      const kindX = POM.classify(message);
-      const changeX = POM.requestSentences(message).length > 0 && (kindX !== null || POM.changeRequest(message));
-      if (!cartX && itemsX.length && changeX && !ORDER_CANCEL.test(message)) {
-        if (POM.paidClaim(message) && !poX.paid_reported) { poX.paid_reported = true; poX.paid_reported_at = Date.now(); }
+      const prX = await placedOrderRead(sessionKey, message, poX);   // the model's reading (rule 11); patterns with none
+      const changeX = prX.change;
+      if (!cartX && itemsX.length && changeX && !prX.cancel) {
+        if (prX.paid && !poX.paid_reported) { poX.paid_reported = true; poX.paid_reported_at = Date.now(); }
         state.lastLineItems = poX.line_items;
         state.emailOrder = Object.assign({}, poX.email_order || {});
         poX.reopened = true; poX.resolved = true; state.emailReplace = poX.order_id;
@@ -4866,7 +5002,9 @@ app.post('/chat', async (req, res) => {
       const DCk = require('./drinks-check.js');
       let itD = []; try { itD = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
       const tu = state.pendingDrinksTopUp;
-      if (tu && !(Date.now() - tu.at < 30 * 60000 && DCk.YES.test(message) && !state.orderStep && !state.proposalStep)) {
+      const trD = (tu || itD.length) && !isInternalMsgEarly(message) ? await readTurn(sessionKey, message) : null;   // the model decides (rule 11)
+      const yesD = trD ? readsIntent(trD, 'confirm_yes') && !readsIntent(trD, 'confirm_no') : DCk.YES.test(message);
+      if (tu && !(Date.now() - tu.at < 30 * 60000 && yesD && !state.orderStep && !state.proposalStep)) {
         console.log('[drinks-check] top-up offer ' + (Date.now() - tu.at >= 30 * 60000 ? 'lapsed' : 'not taken — ' + JSON.stringify(message.slice(0, 60))));
         state.pendingDrinksTopUp = null; saveFlowState();
       } else if (tu) {
@@ -4885,7 +5023,7 @@ app.post('/chat', async (req, res) => {
         }
         console.log('[drinks-check] top-up NOT applied — the basket changed since it was offered');
         saveFlowState();
-      } else if (itD.length && !state.orderStep && !state.proposalStep && !isInternalMsgEarly(message) && DCk.asks(message)) {
+      } else if (itD.length && !state.orderStep && !state.proposalStep && !isInternalMsgEarly(message) && (trD ? (trD.asks.drinks_enough !== !!DCk.asks(message) && console.log('[drinks-check] the model read ' + (trD.asks.drinks_enough ? 'a drinks check' : 'no drinks check') + ' — the model decides'), trD.asks.drinks_enough) : DCk.asks(message))) {
         const ep = state.eventParams || {}, ef = state.eventFacts || {}, st = DCk.statedIn(message);
         const usersD = (sessions[sessionKey] || []).filter(m => m && m.role === 'user' && typeof m.content === 'string').slice(-12).map(m => m.content);
         const frGH = (await FR.factsFor(message, { qa: isQA }).catch(() => null)) || {};
@@ -4911,7 +5049,11 @@ app.post('/chat', async (req, res) => {
     // (a change to a PLACED order keeps its own path: the corrected replacement order is placed there — state.emailReplace /
     //  state.replacingOrder)
     // (a message that IS a product list — "Rebuild it with only: A x2, B x1" — or starts over keeps the list builder)
-    const erList = !!OW.listItems(message, { emptyBasket: cartEmpty(state) }) || /\b(?:re-?build|start over|new (?:list|order|basket|cart)|from scratch)\b/i.test(message);
+    // A product list / a rebuild / a new order is the list builder's, never an edit (the MODEL decides; the patterns are the fallback).
+    const trE = await readTurn(sessionKey, message);
+    const erList = trE ? (trE.intents[0] === 'product_list' || (readsIntent(trE, 'new_order') && !trE.ops.some(o => o.op !== 'add_new')))
+      : (!!OW.listItems(message, { emptyBasket: cartEmpty(state) }) || /\b(?:re-?build|start over|new (?:list|order|basket|cart)|from scratch)\b/i.test(message));
+    if (trE && erList) console.log('[edit-reader] not read — the model read ' + trE.intents.join('+') + ' (the list builder\'s)');
     if (!erList && !state.orderStep && !state.proposalStep && !state.emailReplace && !state.replacingOrder && !isInternalMsgEarly(message) && !(state.orderData && message === state.orderData.delivery_datetime) && !state.pendingStock) {
       const ctxR = erCtx();
       const rd = ctxR.basket.length ? await ER.read(message, ctxR).catch(() => null) : null;
@@ -5133,7 +5275,11 @@ app.post('/chat', async (req, res) => {
     }
     if (!editReaderDone && !state.orderStep && !state.proposalStep && (/^email-/.test(sessionKey) || (context && context.email_subject) || state.lastProposalUrl)) {
       let qItems = []; try { qItems = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
-      const qe = qItems.length ? QE.parseEdits(message) : null;
+      let qe = qItems.length ? QE.parseEdits(message) : null;
+      // The MODEL decides whether the email changes the quote (rule 11): with a reading that has no edit, the quote-edit patterns
+      // never act (they had read "1/3 of the white wines" / a forwarded quote's wording as edits).
+      if (qe && qe.count) { const trQ = await readTurn(sessionKey, message);
+        if (trQ && !trQ.ops.length && !readsIntent(trQ, 'edit_basket', 'pick_option')) { console.log('[quote-edits] NOT applied — the model read no basket change (' + trQ.intents.join('+') + '); the patterns read ' + qe.count + ' edit(s)'); qe = null; } }
       // "N bottles/cans, not cases" in a wording quote-edits.js doesn't know: the model's reading (fact-reader.js).
       if (qe && !(qe.units || []).length && /\b(?:bottles?|cans?)\b/i.test(message) && /\b(?:cases?|packs?)\b/i.test(message)) {
         const ucM = (((await FR.factsFor(message, { qa: isQA })) || {}).unit_corrections || []).filter(u => u && +u.count > 0);
@@ -5229,7 +5375,9 @@ app.post('/chat', async (req, res) => {
       let oItems = []; try { oItems = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
       // A change to a placed order (restored above): details are applied here and placed; an item change only when the quote
       // edits applied it in code this turn — else the LLM makes it and the customer says "place the order" (never blind).
-      const replaceReady = !!state.emailReplace && (!POM.itemChange(message) || !!state.emailReplaceReady || (state.codeDoneThisTurn || []).some(d => !/^(?:not in the quote|several lines)/.test(d)));
+      const trRR = state.emailReplace ? await readTurn(sessionKey, message) : null;   // an item change = the model's reading (rule 11)
+      const itemChR = trRR ? (trRR.ops.length > 0 || readsIntent(trRR, 'edit_basket', 'pick_option', 'product_list')) : POM.itemChange(message);
+      const replaceReady = !!state.emailReplace && (!itemChR || !!state.emailReplaceReady || (state.codeDoneThisTurn || []).some(d => !/^(?:not in the quote|several lines)/.test(d)));
       state.emailReplaceReady = null;
       if (state.emailReplace && !replaceReady && !state.replyNote) { state.replyNote = 'When this looks right, reply "place the order" and I\'ll create the updated order (it replaces order #' + state.emailReplace + ') with a new Payment Link.'; console.log('[order-change] email: item change left to the LLM — the replacement waits for "place the order"'); }
       const cmd = EO.isOrderCommand(message) || replaceReady || orPlace || orYes, poE = state.placedOrder;
@@ -5703,7 +5851,17 @@ app.post('/chat', async (req, res) => {
     if (!isInternalMsgEarly(message)) state.ctaPrevId = state.lastCta ? state.lastCta.id : null;   // the CTA offered on the previous turn (basket_idle isn't repeated back to back)
     if (state.lastCta && state.step === 'ready' && !isInternalMsgEarly(message)) {
       const lc = state.lastCta; state.lastCta = null;
-      const took = cta.accepted(lc.id, message);
+      // THE MODEL DECIDES (rule 11) whether the message takes Rachel's offer: confirm_yes / place_order / proposal (to the order-or-
+      // proposal offer) / a count answering it; a no, a question, a new request = not taken. cta.accepted is the fallback.
+      const trCta = await readTurn(sessionKey, message);
+      const tookP = cta.accepted(lc.id, message);
+      let took = tookP;
+      if (trCta) {
+        const pureNew = readsIntent(trCta, 'product_list', 'event_request', 'new_order', 'saved_basket', 'cancel', 'complaint') || trCta.ops.some(o => o.op === 'add_new');
+        took = !readsIntent(trCta, 'confirm_no') && !pureNew && (readsIntent(trCta, 'confirm_yes', 'place_order') || (lc.id === 'basket.offer_order_or_proposal' && readsIntent(trCta, 'proposal'))
+          || (readsIntent(trCta, 'answer') && /^(?:search\.offer_qty|search\.add_more|sub\.offer_named)$/.test(lc.id) && !!(trCta.facts || {}).count));
+        if (took !== tookP) console.log('[cta] ' + lc.id + ': the model read ' + trCta.intents.join('+') + ' = ' + (took ? 'TAKEN' : 'not taken') + ', the patterns ' + (tookP ? 'taken' : 'not taken') + ' — the model decides');
+      }
       events.note({ cta_taken: took, cta_prev: lc.id });
 
       // Declined = an explicit no. Moving on ("show my basket", a new question) is not taken (cta_taken:
@@ -5711,14 +5869,14 @@ app.post('/chat', async (req, res) => {
       // otherwise have killed the checkout offer for good (Sep 29 QA).
       // "no champagne needed" / "no beer" is a basket change, not a no to the offer (Nov 9): a "no" followed by more than
       // filler words is never a decline.
-      const said_no = !took && /^\s*(?:no|nope|nah|not (?:yet|now|right now)|later|maybe later|no thanks?|not really|i'?m good|all good|that'?s (?:it|all))\b/i.test(message)
+      const said_no = !took && trCta ? readsIntent(trCta, 'confirm_no') : !took && /^\s*(?:no|nope|nah|not (?:yet|now|right now)|later|maybe later|no thanks?|not really|i'?m good|all good|that'?s (?:it|all))\b/i.test(message)
         && !/^\s*(?:no|nope|nah)\b[\s,]+(?!thanks?\b|thank you\b|not\b|yet\b|i'?m\b|we'?re\b|that'?s\b|all\b|not now\b|maybe\b|later\b|good\b|need\b)[a-z]/i.test(message);
       console.log('[cta] previous ' + lc.id + ' ' + (took ? 'TAKEN' : said_no ? 'not taken — declined, not offered again this session' : 'not taken (customer moved on)') + ' — ' + JSON.stringify(message.slice(0, 60)));
       if (said_no) state.ctaDeclined = [...new Set([...(state.ctaDeclined || []), lc.id])];
       saveFlowState();
       // "yes" to "place the order, or send you a PDF proposal?" names neither: ask which, in code (the LLM
       // would guess). "place the order" / "send the proposal" route normally below.
-      if (took && lc.id === 'basket.offer_order_or_proposal' && !/\bplace\b|\border\b|checkout|proposal|\bpdf\b|\bquote\b/i.test(message)) {
+      if (took && lc.id === 'basket.offer_order_or_proposal' && (trCta ? !readsIntent(trCta, 'place_order', 'proposal') : !/\bplace\b|\border\b|checkout|proposal|\bpdf\b|\bquote\b/i.test(message))) {
         console.log('[cta] basket.offer_order_or_proposal: bare yes — asking which');
         const rW = 'Sure — shall I place the order, or send you the PDF proposal?';
         return res.json({ text: rW, response: rW });
@@ -5747,10 +5905,10 @@ app.post('/chat', async (req, res) => {
           console.log('[cta] ' + lc.id + ' accepted but the add failed (' + ((r && r.error) || '?') + ') — falling through');
         } else if ((lc.id === 'basket.offer_checkout' || lc.id === 'proposal.offer_order') && !/\bplace\b.*\border\b/i.test(message)) {
           console.log('[cta] ' + lc.id + ' accepted -> continuing as "place the order"');
-          message = 'place the order'; msgLower = message;
+          message = 'place the order'; msgLower = message; codeMessage(sessionKey, message, ['place_order', 'confirm_yes']);
         } else if (lc.id === 'basket.offer_proposal' && !/\b(proposal|pdf|quote)\b/i.test(message)) {
           console.log('[cta] ' + lc.id + ' accepted -> continuing as a proposal request');
-          message = 'generate a PDF proposal'; msgLower = message.toLowerCase();
+          message = 'generate a PDF proposal'; msgLower = message.toLowerCase(); codeMessage(sessionKey, message, ['proposal']);
         }
       }
     }
@@ -5820,17 +5978,19 @@ app.post('/chat', async (req, res) => {
       // the day before came back into checkout and the iCapital lines were merged into it; every later message, even "no",
       // re-showed that order). After a new chat, or for a message that is a new request (a brief of 3+ "Field: value" lines,
       // a "Client:" line, a counted list, a proposal / quote), the order has to be named ("my order", "the last order", #id).
-      const namesOrder = POM.namesOrder(message, po.order_id);
+      const prO = await placedOrderRead(sessionKey, message, po);   // the model's reading (rule 11); patterns with none
+      const namesOrder = prO.names;
       let newReq = '';
-      if (!namesOrder) {
+      if (prO.by === 'model' && !namesOrder) newReq = 'the model read it as not about the placed order';
+      else if (!namesOrder) {
         const fieldN = String(message).split('\n').filter(l => /^\s*(?:[-•*]\s*)?[A-Za-z][A-Za-z /&]{1,30}:\s*\S/.test(l)).length;
         newReq = po.carriedOver ? 'a new chat since it was placed' : fieldN >= 3 ? 'a brief (' + fieldN + ' field lines)' : /^\s*client\s*(?:name)?\s*:/im.test(message) ? 'a "Client:" line'
           : isCountedList(message) ? 'a counted list' : /\b(?:proposal|quote)\b/i.test(message) ? 'about a proposal / quote' : '';
       }
       const mayReopen = !newReq;
-      if (!mayReopen && cartN === 0 && !po.resolved && (POM.classify(message) || POM.changeRequest(message))) console.log('[order-change] placed order ' + po.order_id + ' NOT reopened — the message does not name it and is ' + newReq + ': ' + JSON.stringify(message).slice(0, 80));
-      let pom = mayReopen && cartN === 0 && !po.resolved ? POM.classify(message) : null;
-      if (!pom && mayReopen && cartN === 0 && !po.resolved && !wantsNewOrder && POM.changeRequest(message)) pom = po.paid_reported ? 'paid_items' : 'items';
+      if (!mayReopen && cartN === 0 && !po.resolved && (prO.kind || prO.change)) console.log('[order-change] placed order ' + po.order_id + ' NOT reopened — the message does not name it and is ' + newReq + ': ' + JSON.stringify(message).slice(0, 80));
+      let pom = mayReopen && cartN === 0 && !po.resolved ? prO.kind : null;
+      if (!pom && mayReopen && cartN === 0 && !po.resolved && !wantsNewOrder && prO.change) pom = po.paid_reported ? 'paid_items' : 'items';
       if (pom) {
         if (/^paid/.test(pom) && !po.paid_reported) { po.paid_reported = true; po.paid_reported_at = Date.now(); po.paid_reported_by = email || ''; }
         po.awaitingReopen = false;
@@ -5844,7 +6004,7 @@ app.post('/chat', async (req, res) => {
         // customer said it was paid. A cancel still goes to support. Email: the block before QUOTE EDITS.
         let itemsR = []; try { itemsR = JSON.parse(po.line_items || '[]'); } catch (e) {}
         const emailS = /^email-/.test(sessionKey) || !!(context && context.email_subject);
-        if (asks.length && itemsR.length && !emailS && !ORDER_CANCEL.test(message)) {
+        if (asks.length && itemsR.length && !emailS && !prO.cancel) {
           const od = Object.assign({}, po.order_data || {});
           state.lastLineItems = po.line_items; po.reopened = true; po.resolved = true; state.replacingOrder = po.order_id;
           if (od.name && od.phone && od.delivery_datetime_iso) {
@@ -5940,7 +6100,7 @@ app.post('/chat', async (req, res) => {
     // Anchored on "order" near the start of the message (not "in order to...") followed by
     // a quantity word, to avoid misfiring on unrelated sentences that merely contain "order".
     const orderProductPattern = /^(order|buy|get|i want|i'd like|i need)\s+(me\s+)?(a|an|\d+|one|two|three|four|five)\s+\w/i;
-    const isDirectOrderRequest = orderProductPattern.test(message.trim()) && /\border\b|\bbuy\b/i.test(message.slice(0, 15));
+    let isDirectOrderRequest = orderProductPattern.test(message.trim()) && /\border\b|\bbuy\b/i.test(message.slice(0, 15));
     // ORDER INTENT (regex), not a literal phrase list. Real bug: "lets order" matched
     // none of the fixed phrases, so the deterministic order flow never engaged and the
     // LLM improvised its own — different wording, different question order, none of
@@ -6097,7 +6257,10 @@ app.post('/chat', async (req, res) => {
     // per conversation to bevvi-support + the customer (QA: logged, not sent). A drinks request in the same message is
     // still handled — the alert line leads that reply.
     if (!state.orderStep && !isInternalMsg) {
-      const SQ = require('./staff-quote.js'), sq = SQ.staffQuoteAsk(message);
+      const SQ = require('./staff-quote.js');
+      let sq = SQ.staffQuoteAsk(message);
+      { const trS = await readTurn(sessionKey, message);   // the model decides a staff price ask (rule 11); the pattern is the fallback
+        if (trS && trS.asks.staff_price !== !!sq) { console.log('[staff-quote] the model read ' + (trS.asks.staff_price ? 'a staff price ask' : 'no staff price ask') + ' — the model decides'); sq = trS.asks.staff_price ? (sq || { word: /sommelier/i.test(message) ? 'sommelier' : /mixolog/i.test(message) ? 'mixologist' : 'bartender' }) : null; } }
       if (sq) {
         if (!state.staffAlertSent) {
           const ep = state.eventParams || {};
@@ -6214,13 +6377,36 @@ app.post('/chat', async (req, res) => {
     // the basket came back and no PDF)
     if (clsIntent === 'show_basket' && (((await FR.factsFor(message, { qa: isQA }).catch(() => null)) || {}).proposal_request)) { console.log('[classify] show_basket NOT routed — the model read a proposal request'); clsIntent = null; clsRef = ''; }
     if (clsIntent === 'show_basket' && /\b(?:generate|create|make|send|build|prepare|draft|redo|regenerate)\b[^.?!\n]{0,24}?\b(?:proposal|porposal|propsal|pdf|quote)\b|^\W*(?:the\s+|a\s+)?(?:proposal|pdf)(?:\s+please)?\W*$/i.test(message) && !/\b(?:show|see|view|list|what'?s in)\b|\b(?:no|not|don'?t)\b[^.?!\n]{0,15}\b(?:proposal|pdf)\b/i.test(message)) { console.log('[classify] show_basket NOT routed — the message asks for a proposal'); clsIntent = null; clsRef = ''; }
-    if (clsIntent && OW.listItems(message, { emptyBasket: cartEmpty(state) })) { console.log('[classify] ' + clsIntent + ' NOT routed — the message is a product list (built from the list)'); clsIntent = null; clsRef = ''; }
+    {
+      const trL = await readTurn(sessionKey, message);
+      const isList = trL ? readsIntent(trL, 'product_list') : !!OW.listItems(message, { emptyBasket: cartEmpty(state) });
+      if (clsIntent && isList) { console.log('[classify] ' + clsIntent + ' NOT routed — ' + (trL ? 'the model read a product list' : 'the message is a product list (patterns, no reading)') + ' (built from the list)'); clsIntent = null; clsRef = ''; }
+      // The classifier's route must agree with the model's reading (rule 11): a route the reading contradicts is not taken.
+      const CLS_NEEDS = { place_order: ['place_order', 'confirm_yes'], add_item: ['edit_basket', 'pick_option', 'answer'], show_basket: ['question', 'other', 'chit_chat'], recommend: ['search', 'question'], change_time: ['order_details'], change_contact: ['order_details'], change_instructions: ['order_details'] };
+      const clsAgrees = !trL || !CLS_NEEDS[clsIntent] || readsIntent(trL, ...CLS_NEEDS[clsIntent]) || (clsIntent === 'add_item' && (trL.ops.some(o => o.op === 'add_new' || o.op === 'add') || (readsIntent(trL, 'search') && !trL.ops.length)));
+      if (clsIntent && !clsAgrees) { console.log('[classify] ' + clsIntent + ' NOT routed — the model read ' + trL.intents.join('+')); clsIntent = null; clsRef = ''; }
+    }
     // Not a checkout (order-wording.js, Oct 27 connector): a negated order phrase, or a message carrying its own item list.
     const orderNegated = OW.orderNegated(message);
     const ownListN = OW.ownListCount(message);
-    const orderPhrase = clsIntent === 'place_order' || orderIntentRe.test(message) || orderTriggers.some(t => msgLower.includes(t));
-    if (orderPhrase && (orderNegated || ownListN >= 2)) console.log('[order] order wording NOT a checkout — ' + (orderNegated ? 'negated ("do not place...")' : 'the message carries its own ' + ownListN + '-item list (built first)') + ' | ' + JSON.stringify(message).slice(0, 70));
-    const hasOrderIntent = orderPhrase && !orderNegated && ownListN < 2;
+    // THE MODEL DECIDES whether this is a checkout (rule 11, turn reader): place_order, not a product list (built first) and not a
+    // negation (the model reads "do not place the order yet" as no checkout). The phrase list / regex / negation / list count are
+    // the fallback with no reading.
+    const trOrder = await readTurn(sessionKey, message);
+    const orderPhraseP = clsIntent === 'place_order' || orderIntentRe.test(message) || orderTriggers.some(t => msgLower.includes(t));
+    let orderPhrase = orderPhraseP, hasOrderIntent;
+    if (trOrder) {
+      orderPhrase = readsIntent(trOrder, 'place_order');
+      hasOrderIntent = orderPhrase && !readsIntent(trOrder, 'product_list');
+      const patt = orderPhraseP && !orderNegated && ownListN < 2;
+      if (hasOrderIntent !== patt) console.log('[order] the model read ' + (hasOrderIntent ? 'a checkout' : 'no checkout') + ' (' + trOrder.intents.join('+') + '), the patterns ' + (patt ? 'a checkout' : 'none') + ' — the model decides | ' + JSON.stringify(message).slice(0, 70));
+      if (isDirectOrderRequest && !hasOrderIntent) { console.log('[order] direct-order wording NOT a checkout — the model read ' + trOrder.intents.join('+')); isDirectOrderRequest = false; }
+      if (orderPhraseP && !hasOrderIntent) console.log('[order] order wording NOT a checkout — the model read ' + trOrder.intents.join('+') + ' | ' + JSON.stringify(message).slice(0, 70));
+    } else {
+      if (orderPhrase && (orderNegated || ownListN >= 2)) console.log('[order] order wording NOT a checkout — ' + (orderNegated ? 'negated ("do not place...")' : 'the message carries its own ' + ownListN + '-item list (built first)') + ' | ' + JSON.stringify(message).slice(0, 70));
+      hasOrderIntent = orderPhrase && !orderNegated && ownListN < 2;
+      if (orderPhraseP || isDirectOrderRequest) console.log('[order] no model reading — the order patterns decide');
+    }
     // "place the order" right after Rachel showed the order summary and asked "Shall I go ahead and place this order?" IS the yes
     // (Dec 4, DC on Slack: two "place the order" in a row each re-showed the same summary; only a bare "yes" placed it).
     // The MODEL decides at the order summary (rule 11): with a reading, order wording there goes to the confirm step untouched and
@@ -6232,7 +6418,7 @@ app.post('/chat', async (req, res) => {
     } else if (hasOrderIntent && state.orderStep === 'confirm' && !state.proposalStep && /^\W*(?:(?:ok(?:ay)?|yes|yeah|yep|sure|great|perfect|please|pls|now|go ahead(?: and)?|just|ya)[\s,!.]+)*(?:please\s+)?(?:place|submit|confirm|finali[sz]e|complete|send|put (?:in|through))\s+(?:the|this|my|that|it|our)?\s*(?:order)?(?:\s+(?:now|please|pls|then))*\W*$/i.test(message)
       && /\bplace this order\?|\bShall I (?:go ahead and )?place\b/i.test(String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || ''))) {
       console.log('[order] "' + message.slice(0, 40) + '" at the order summary = yes, place it');
-      message = 'yes'; msgLower = 'yes';
+      message = 'yes'; msgLower = 'yes'; codeMessage(sessionKey, message, ['confirm_yes', 'place_order']);
     } else if ((hasOrderIntent || (isDirectOrderRequest && !orderNegated && ownListN < 2)) && state.orderStep && state.orderStep !== 'placing' && !state.proposalStep) {
       // An explicit order request always restarts the flow. Real bug: a crash mid-entry
       // left orderStep='confirm' on disk; the next 'place the order' didn't trigger and
@@ -6365,12 +6551,56 @@ app.post('/chat', async (req, res) => {
     // Bread & Butter Pinot Grigio" was two names to multiName, the turn went to the LLM and it SWAPPED a line instead of adding 2
     // (Dec 4 smoke, slack-list-picks-dec4, ~half the runs; found by the turn reader shadow). One add read = one product.
     let oneAddRead = null;
-    if (clsIntent === 'add_item' && !isMultiItem && (multiName || anotherItem)) {
+    // THE MODEL DECIDES (rule 11, turn reader): ONE named product = add-item (its name is the search, its count the qty, its
+    // "replaces" the add-vs-replace decision); 2+ products / a list / other changes = the model's turn. The count / name /
+    // "another item" patterns below are the fallback with no reading.
+    const trAdd = clsIntent === 'add_item' ? await readTurn(sessionKey, message) : null;
+    let addIntentM = null;
+    // The add-vs-replace decision: the model's; the patterns' only with no reading or a swap whose line the model left unclear.
+    // Where both agree the patterns' intent (and its log wording) is used.
+    const addIntentFor = (items) => {
+      const p = AR.intentFor(message, items, basketLineFor);
+      if (!addIntentM || addIntentM.kind === 'unclear') return p;
+      const same = p.kind === addIntentM.kind && (p.kind !== 'replace_named' || String(p.line) === String(addIntentM.line));
+      const sameNew = p.kind === 'replace_by_type' && addIntentM.kind === 'replace_named';   // the patterns' by-type pick decides the same line below
+      if (same) return p;
+      if (sameNew) { const ap = AR.applyIntent(p, { name: clsRef }, items); if (ap.action === 'replace' && ap.line && String(ap.line.name || ap.line.label) === String(addIntentM.line)) return p; }
+      console.log('[add-item] add vs replace: the model read ' + AR.intentLabel(addIntentM) + ', the patterns ' + AR.intentLabel(p) + ' — the model decides');
+      return addIntentM;
+    };
+    if (trAdd) {
+      const addsM = trAdd.ops.filter(o => o.op === 'add_new'), othersM = trAdd.ops.filter(o => o.op !== 'add_new' && o.op !== 'remove');
+      const removesM = trAdd.ops.filter(o => o.op === 'remove');
+      if (addsM.length === 1 && !othersM.length && removesM.length <= 1 && !readsIntent(trAdd, 'product_list', 'event_request', 'new_order')) {
+        let itM = []; try { itM = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
+        const a = addsM[0];
+        if (removesM.length && !(a.replaces > 0)) a.replaces = removesM[0].line;   // "remove X and add Y" = Y in X's place
+        addIntentM = require('./turn-reader.js').addIntent(trAdd, itM);
+        const nmM = String(a.name || '').trim();
+        if (nmM && nmM.toLowerCase() !== String(clsRef || '').toLowerCase()) { console.log('[add-item] the model read the product ' + JSON.stringify(nmM) + ' (classifier ref ' + JSON.stringify(clsRef) + ') — searched'); clsRef = nmM; }
+        if (a.qty > 0 && a.qty <= 2000 && new RegExp('\\b' + a.qty + '\\b').test(message) && a.qty !== clsQty) { console.log('[add-item] the model read the count ' + a.qty + ' (classifier ' + (clsQty || 0) + ')'); clsQty = a.qty; }
+        oneAddRead = { product: nmM, qty: a.qty };
+        console.log('[add-item] the model read ONE product to add: ' + JSON.stringify(nmM) + (a.qty ? ' x' + a.qty : '') + ' — ' + (addIntentM ? AR.intentLabel(addIntentM) + ' (' + addIntentM.reason + ')' : 'new line'));
+      } else if (!addsM.length && othersM.length === 1 && (othersM[0].op === 'add' || othersM[0].op === 'replace') && othersM[0].product > 0 && !removesM.length && !readsIntent(trAdd, 'product_list', 'event_request', 'new_order')) {
+        // ONE pick of a product Rachel listed, named by (part of) its name: the classifier's ref was resolved against the listed options
+        const pk = othersM[0];
+        if (pk.qty > 0 && pk.qty <= 2000 && new RegExp('\\b' + pk.qty + '\\b').test(message) && pk.qty !== clsQty) { console.log('[add-item] the model read the count ' + pk.qty + ' (classifier ' + (clsQty || 0) + ')'); clsQty = pk.qty; }
+        oneAddRead = { product: clsRef, qty: clsQty || 0 };
+        console.log('[add-item] the model read ONE pick of listed product P' + pk.product + (pk.op === 'replace' ? ' replacing L' + pk.line : '') + ' — add-item takes it');
+      } else if (addsM.length || othersM.length || removesM.length || readsIntent(trAdd, 'product_list', 'event_request', 'new_order')) {
+        console.log('[add-item] NOT routed — the model read ' + trAdd.intents.join('+') + ' with ' + addsM.length + ' product(s) to add and ' + (othersM.length + removesM.length) + ' other change(s) — the model handles the message');
+        clsIntent = null;
+      } else {
+        oneAddRead = { product: clsRef, qty: clsQty || 0 };   // one product asked for / looked up (the model read ' + search, no change): the classifier's ref is searched
+        console.log('[add-item] the model read ' + trAdd.intents.join('+') + ' for one product — the add-item search shows it / its options');
+      }
+    }
+    if (clsIntent === 'add_item' && !trAdd && !isMultiItem && (multiName || anotherItem)) {
       try { const fA = await FR.factsFor(message, { qa: isQA }), adA = (fA && Array.isArray(fA.adds)) ? fA.adds : null;
         if (adA && adA.length === 1) { oneAddRead = adA[0]; console.log('[add-item] the model read ONE product (' + JSON.stringify(adA[0].product) + ') — not deferred for ' + (multiName ? 'the "&"/"and" in the name' : 'another item ' + JSON.stringify(anotherItem)));
           FR.gap('add_item_count', 'disagree', { products: multiName ? 'several names' : 'another item: ' + anotherItem }, { products: 1, product: adA[0].product }, frCtx); } } catch (e) {}
     }
-    if (clsIntent === 'add_item' && (isMultiItem || ((multiName || anotherItem) && !oneAddRead))) { console.log('[add-item] multi-item/multi-name — deferring' + (anotherItem ? ' (names another item: ' + JSON.stringify(anotherItem) + ')' : '')); clsIntent = null; }
+    if (clsIntent === 'add_item' && !trAdd && (isMultiItem || ((multiName || anotherItem) && !oneAddRead))) { console.log('[add-item] multi-item/multi-name — deferring' + (anotherItem ? ' (names another item: ' + JSON.stringify(anotherItem) + ')' : '')); clsIntent = null; }
     // A bare CATEGORY ("Add beers as well", "add some wine", "add seltzers") is not one product to look up: the model adds it
     // (sized for the event when there is one). Dec 3, DC's email (Foodie For All, 10012): "I dont see any beers. Add beers as
     // well" -> add-item searched "beers" (0 rows) -> "I couldn't find beers at the store" while the store has dozens.
@@ -6436,7 +6666,7 @@ app.post('/chat', async (req, res) => {
           if (relevant.length && namedNotFound && producerWords.length) {
             const linesNF = relevant.map((pr, i) => (i + 1) + '. ' + pr.name + (pr.sizeStr && pr.name.indexOf(pr.sizeStr) < 0 ? ' — ' + pr.sizeStr : '') + ' — $' + (parseFloat(pr.salePrice || pr.price) || 0).toFixed(2));
             { let itN = []; try { itN = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
-              const intN = AR.intentFor(message, itN, basketLineFor);
+              const intN = addIntentFor(itN);
               state.pendingAddIntent = { intent: intN, options: relevant.map(pr => pr.name), at: Date.now() }; }
             state.notFoundAsk = { message, at: Date.now() }; saveFlowState();
             console.log('[add-item] NOT FOUND ' + JSON.stringify(clsRef) + ' (producer words ' + JSON.stringify(producerWords) + ' on no product) — ' + relevant.length + ' other ' + regionTerms.join(' ') + ' wine(s) offered, nothing added');
@@ -6506,7 +6736,7 @@ app.post('/chat', async (req, res) => {
           // replaces it at its quantity; an add word ("add", "also", "too" ...), no switch phrase, no line of the PRODUCT's own
           // type, or 2+ such lines (asked which) never replace. Was: type words read from the customer's message too, first
           // line that shared one (Nov 17: "can you add Oyster Bay Sauvignon Blanc" replaced Josh Sauvignon Blanc with a Rosé).
-          const decA = AR.decide(message, pr, itemsA, basketLineFor);
+          const decA = AR.applyIntent(addIntentFor(itemsA), pr, itemsA);   // the model's add-vs-replace (rule 11); the patterns' only with no reading
           if (decA.notFound) { state.replyNote = 'I didn\'t find ' + decA.notFound + ' in your basket, so ' + pr.name + ' went in as a new line.'; saveFlowState(); }
           if (decA.action === 'ask') {
             state.pendingAddReplace = { product: { name: pr.name, price, size }, qty: clsQty > 1 ? clsQty : 0, lines: decA.lines.map(l => l.name || l.label), at: Date.now() };
@@ -6615,7 +6845,7 @@ app.post('/chat', async (req, res) => {
           // The add-item rules' decision for THIS message, applied to whichever option is picked next (add-replace.js, Nov 20:
           // "can you add Oyster Bay Sauvignon Blanc" -> 6 options -> "1" replaced the Josh Sauvignon Blanc by the pick path's own rule).
           { let itI = []; try { itI = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
-            const intI = AR.intentFor(message, itI, basketLineFor);
+            const intI = addIntentFor(itI);
             state.pendingAddIntent = { intent: intI, options: prods.map(pr => pr.name), qty: clsQty > 1 ? clsQty : 0, at: Date.now() };
             // what Rachel shows here is what a pick by name / pasted line points at (the edit reader's P list) — Dec 4: the pick
             // "Kendall-Jackson ... — $16.38" resolved against an older list and added Zaccagnini Pinot Grigio
@@ -6968,7 +7198,10 @@ app.post('/chat', async (req, res) => {
         console.log('[tip] customer chose ' + tipText(tc) + ': ' + JSON.stringify(message).slice(0, 50));
         return renderOrderSummary(state, email, format, res);
       }
-      const isCmd = /\b(add|remove|swap|replace|change|cancel|stop|basket|cart|show|proposal)\b/i.test(message) && !/\btip\b/i.test(message);
+      const trTip = await readTurn(sessionKey, message);   // the model decides whether this is a command, not a tip answer (rule 11)
+      const isCmdP = /\b(add|remove|swap|replace|change|cancel|stop|basket|cart|show|proposal)\b/i.test(message) && !/\btip\b/i.test(message);
+      const isCmd = trTip ? (!readsIntent(trTip, 'answer', 'fees') && readsIntent(trTip, 'edit_basket', 'pick_option', 'product_list', 'cancel', 'new_order', 'proposal', 'search', 'saved_basket', 'event_request', 'address')) : isCmdP;   // a question here is about the tip: the tip step answers it
+      if (trTip && isCmd !== isCmdP) console.log('[tip] the model read ' + trTip.intents.join('+') + ' = ' + (isCmd ? 'a command' : 'not a command') + ' — the model decides');
       if (!isCmd) {
         const base = state.orderData.tipBase || 0; const a = p => '$' + (Math.round(base * p) / 100).toFixed(2);
         console.log('[tip] no tip amount in reply — asking again: ' + JSON.stringify(message).slice(0, 50));
@@ -7000,8 +7233,17 @@ app.post('/chat', async (req, res) => {
     // "What is your full name?", "Show me the basket" was stored as the customer's name
     // and the flow moved on to email. Recognize it, exit the order flow (details kept),
     // and let the command run normally; the customer says 'place the order' to resume.
-    const isOrderStepNonAnswer = /^\s*(show|what|where|how|can you|could you|do you|is there|list|display|view|cancel|stop|never ?mind|forget it|go back|help|reset)\b/i.test(message) || /\?\s*$/.test(message)
+    const isOrderStepNonAnswerP = /^\s*(show|what|where|how|can you|could you|do you|is there|list|display|view|cancel|stop|never ?mind|forget it|go back|help|reset)\b/i.test(message) || /\?\s*$/.test(message)
       || /\b(estimated?|price|pricing|basket|cart|total|cost|quote|proposal|recommend|add|remove|swap|change)\b/i.test(message);   // 'estimated price' at the name step is not a name
+    // THE MODEL DECIDES (rule 11) whether a message at a contact / tip step answers it; the patterns above are the fallback.
+    let isOrderStepNonAnswer = isOrderStepNonAnswerP;
+    if (['name', 'recipient_email', 'phone', 'tip'].includes(state.orderStep)) {
+      const trNA = await readTurn(sessionKey, message);
+      if (trNA) {
+        isOrderStepNonAnswer = !readsIntent(trNA, 'answer', 'order_details', 'fees', 'confirm_yes') && trNA.intents.some(i => !['chit_chat', 'other'].includes(i));
+        if (isOrderStepNonAnswer !== isOrderStepNonAnswerP) console.log('[order] at the ' + state.orderStep + ' step the model read ' + trNA.intents.join('+') + ' = ' + (isOrderStepNonAnswer ? 'not an answer' : 'an answer') + ', the patterns the other — the model decides');
+      }
+    }
     if ((state.orderStep === 'name' || state.orderStep === 'recipient_email' || state.orderStep === 'phone' || state.orderStep === 'tip') && isOrderStepNonAnswer) {
       const od0 = state.orderData || {};
       if (od0.name || od0.phone) state.savedCustomer = { name: od0.name || (state.savedCustomer || {}).name || '', phone: od0.phone || (state.savedCustomer || {}).phone || '', email: od0.email || (state.savedCustomer || {}).email || '' };
@@ -8418,9 +8660,14 @@ app.post('/chat', async (req, res) => {
         // was split on commas and matched against the BASKET listing in the previous reply).
         const lastRTxt = String(lastAssistantTextGate || '');
         const looksLikeOptionList = /\b(which (one|ones|would you)|options?|alternatives?|choose|pick one|would you like to add)\b/i.test(lastRTxt) && /^\s*\d{1,2}[.)]\s/m.test(lastRTxt);
-        const looksLikeSelection = !/\?/.test(message) && message.length <= 120 && partsRaw.every(pt => pt.split(/\s+/).length <= 6)
+        // THE MODEL DECIDES (rule 11) whether the message is several picks and nothing else; the shape patterns are the fallback.
+        const trMP = await readTurn(sessionKey, message);
+        const looksLikeSelectionP = !/\?/.test(message) && message.length <= 120 && partsRaw.every(pt => pt.split(/\s+/).length <= 6)
           && !/\b(is it possible|can (we|you)|could (we|you)|sounds like|prefer|would like|i think|maybe|instead of|what about|how about|let'?s have|two brands|more of|less of)\b/i.test(message)
           && !(clsIntent && !['select_option', 'add_item'].includes(clsIntent));
+        const mpOps = trMP ? trMP.ops.filter(o => o.op === 'add' || o.op === 'replace') : [];
+        const looksLikeSelection = trMP ? (readsIntent(trMP, 'pick_option') && mpOps.length >= 2 && mpOps.length === trMP.ops.length && trMP.intents.every(i => ['pick_option', 'confirm_yes', 'answer', 'edit_basket'].includes(i))) : looksLikeSelectionP;
+        if (trMP && looksLikeSelection !== looksLikeSelectionP && allOpts.length && looksLikeOptionList) console.log('[multi-pick] the model read ' + trMP.intents.join('+') + ' with ' + mpOps.length + ' pick(s) = ' + (looksLikeSelection ? 'several picks' : 'not several picks') + ', the patterns ' + (looksLikeSelectionP ? 'a selection' : 'none') + ' — the model decides');
         if (allOpts.length && looksLikeOptionList && looksLikeSelection && (partsRaw.length >= 2 || isGrouped) && !state.orderStep && !state.proposalStep) {
           const rp = MP.resolvePicks(message, groups);
           const picks = rp.picks; const done = rp.notes.slice();
@@ -8507,6 +8754,35 @@ app.post('/chat', async (req, res) => {
             picked = exact.find(l => l.size.toLowerCase().replace(/\s+/g, '') === sz) || exact[0];
           }
         }
+        // THE MODEL DECIDES THE PICK (rule 11; turn reader, step 2): which listed option, whether the message is only a pick,
+        // replace (which cart line) or add, and the count. The number / name patterns above are the fallback with no reading.
+        let modelPick = null;
+        try {
+          const trP = await readTurn(sessionKey, message);
+          const tP = TURN_READING.get(String(sessionKey));
+          if (trP && tP) {
+            const pickOps = trP.ops.filter(o => o.op === 'add' || o.op === 'replace');
+            const other = trP.intents.filter(i => !['pick_option', 'confirm_yes', 'answer', 'edit_basket'].includes(i));
+            if (trP.intents.includes('pick_option') && pickOps.length === 1 && trP.ops.length === 1 && !other.length) {
+              const o = pickOps[0], P = tP.ctx.shown[o.product - 1] || {};
+              const szN = x => String(x || '').toLowerCase().replace(/\s+/g, '');
+              const cand = pickLines.filter(l => norm(l.name) === norm(P.name) || norm(l.name + ' ' + (l.size || '')) === norm(P.name));
+              const PL = cand.find(l => !l.size || !P.size || szN(l.size) === szN(P.size)) || cand[0] || pickLines.find(l => Math.abs((l.price || 0) - (+P.price || 0)) < 0.005 && norm(P.name).indexOf(norm(l.name)) === 0);
+              if (PL) {
+                if (picked && picked !== PL) console.log('[pick-list] the patterns read #' + picked.n + ', the model read #' + PL.n + ' — the model\'s pick is used');
+                picked = PL;
+                modelPick = { op: o.op, line: o.op === 'replace' ? tP.ctx.basket[o.line - 1] : null, qty: +o.qty > 0 ? +o.qty : 0 };
+                console.log('[pick-list] the model read a pick: ' + o.op + ' #' + PL.n + ' ' + JSON.stringify(PL.name) + (modelPick.line ? ' in place of ' + JSON.stringify(modelPick.line.name) : '') + (modelPick.qty ? ' x' + modelPick.qty : ''));
+              } else console.log('[pick-list] the model read P' + o.product + ' (' + JSON.stringify(P.name || '') + ') — not on the numbered list, the patterns decide');
+            } else if (trP.intents.includes('pick_option') && (other.length || pickOps.length > 1 || trP.ops.length > 1)) {
+              if (picked) console.log('[pick-list] DEFERRED — the model read more than one pick (' + trP.intents.join('+') + ', ' + trP.ops.length + ' op(s)): ' + JSON.stringify(message).slice(0, 60));
+              picked = null;
+            } else if (picked && !trP.intents.includes('pick_option')) {
+              console.log('[pick-list] the patterns read #' + picked.n + ' but the model read ' + trP.intents.join('+') + ' — not a pick, the message goes on');
+              picked = null;
+            }
+          }
+        } catch (e) { console.log('[pick-list] model pick not used (' + e.message + ')'); }
         if (picked && /^\d+(\.\d+)?\s*(ml|l|oz)$/i.test(picked.name)) {
           // Size-only option lines ("1. 50 mL — $4.39"): the product name is in the heading
           // ("Tito's Handmade Vodka is available in several sizes:"). Recover it, or hand
@@ -8519,7 +8795,7 @@ app.post('/chat', async (req, res) => {
           // Only a message that is JUST this pick is resolved here; anything more (a question,
           // a second pick, a swap instruction) goes to the LLM whole. Real bug (Sep 28): a pick +
           // "Do you have regular Don Julio blanco?" + "Casamigos look good" lost the last two.
-          const leftover = require('./multipick.js').pickLeftover(msgPick, picked);
+          const leftover = modelPick ? [] : require('./multipick.js').pickLeftover(msgPick, picked);   // the model already read it as only a pick
           // ...and the substitute merge below must not take it back. Real (Oct 5 nightly, F-0016): Bacardi 750 not
           // carried (pending) -> "Buffalo Trace Bourbon looks good. Do you have Casamigos Blanco?" was merged at 1x,
           // the Casamigos question dropped.
@@ -8557,7 +8833,11 @@ app.post('/chat', async (req, res) => {
                 if (fromAddList.action === 'replace') replTarget = fromAddList.line;
               }
             }
-            if (!fromAddList) try {
+            if (!fromAddList && modelPick) {
+              replTarget = modelPick.line || null;
+              console.log('[pick-list] ' + (replTarget ? 'replaces ' + JSON.stringify(replTarget.name) : 'added') + ' — the model\'s reading');
+            }
+            if (!fromAddList && !modelPick) try {
               const VARS = ['sauvignon','blanc','pinot','noir','grigio','gris','chardonnay','cabernet','merlot','rose','riesling','malbec','syrah','shiraz','zinfandel','champagne','prosecco','cava','tequila','vodka','gin','rum','bourbon','whiskey','whisky','scotch','mezcal','sparkling'];
               // Grapes of two words are ONE varietal (Nov 25, DC on Slack: DAOU Sauvignon Blanc, offered for the Kim Crawford Sauvignon
               // Blanc, replaced the 50x Josh Cellars CABERNET Sauvignon — the single word "sauvignon" matched it first).
@@ -8593,7 +8873,8 @@ app.post('/chat', async (req, res) => {
               }
             }
             const r = await applyBasketSubstitute(sessionKey, email, replTarget ? replTarget.name : '', picked.name + (picked.size ? ' - ' + picked.size : ''), picked.price, picked.size,
-              fromAddList && !replTarget ? { newLine: true, addWord: pendAddI.intent.kind === 'new_line' } : undefined);   // add-item list: no same-type line inferred
+              fromAddList && !replTarget ? { newLine: true, addWord: pendAddI.intent.kind === 'new_line' }
+                : modelPick ? Object.assign(modelPick.op === 'add' ? { newLine: true } : {}, modelPick.qty ? { qty: modelPick.qty } : {}) : undefined);   // add-item list: no same-type line inferred
             retirePendingFor(state, picked.name);
             if (fromAddList && replTarget && !(r && r.success === false)) console.log('[add-item] replaced ' + JSON.stringify(replTarget.name) + ' with ' + JSON.stringify(picked.name) + ' qty ' + (replTarget.qty || replTarget.quantity || 1) + ' - reason: ' + fromAddList.reason + ' (picked from the add-item list)');
             else if (fromAddList && r && r.success !== false && !r.replaced) console.log('[add-item] added as new line - ' + fromAddList.reason + ' (picked from the add-item list: ' + picked.name + ')');
@@ -8614,7 +8895,7 @@ app.post('/chat', async (req, res) => {
             // complaint: a red wine was added at 1x with no question, while the white
             // got asked at order time). If the customer stated a number, use it.
             // A number inside the product's own name ("Knob Creek 12 Year") is not a quantity.
-            let statedQty = /^\d{1,2}$/.test(msgClean.trim()) ? 0 : require('./multipick.js').statedPickQty(msgClean, picked);
+            let statedQty = modelPick ? modelPick.qty : (/^\d{1,2}$/.test(msgClean.trim()) ? 0 : require('./multipick.js').statedPickQty(msgClean, picked));
             if (statedQty <= 1 && fromAddList && pendAddI && pendAddI.qty > 1) { statedQty = pendAddI.qty; console.log('[pick] count ' + statedQty + ' from the add-item ask'); }
             if (statedQty > 1) {
               try { const it = JSON.parse(state.lastLineItems || '[]'); const nk = s => String(s||'').toLowerCase().replace(/[^a-z0-9]/g,''); const row = it.find(x => nk(x.name).indexOf(nk(picked.name).slice(0,12)) >= 0); if (row) { row.qty = statedQty; row.quantity = statedQty; row.qty_confirmed = true; state.lastLineItems = JSON.stringify(it); saveFlowState(); } } catch (e) {}
