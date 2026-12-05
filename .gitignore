@@ -77,3 +77,4 @@ rachel/qa/evals/
 # Voiceflow export (Nov 19): raw + cleaned customer data and the PAT never go in git
 /data/
 .voiceflow-export.env
+CLAUDE.md.backup

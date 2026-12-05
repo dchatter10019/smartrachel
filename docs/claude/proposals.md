@@ -1,0 +1,60 @@
+# Proposals: PDFs, links, requests, options, fees, proposal guard
+
+Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the index are in CLAUDE.md.
+
+- Proposals: rachel/generate-proposal.js; each PDF's line items → logs/proposal-items/<pdf>.json (load one into a
+  session: POST localhost:3500/internal/session-basket {session_id, from_proposal}). nginx /proposals/ serves
+  ONLY bevvi-proposal*.pdf (sites rachel AND bevvi-support; until Sep 29 it served all of logs/). Since Oct 15 every
+  link is https://mcp.getbevvi.com/proposals/bevvi-proposal-<client-slug>-<YYYY-MM-DD event date, else today>-<6 random
+  base36>.pdf (generate-proposal.js proposalFile — used by server.js proposal guard, shopping-agent generate_proposal and
+  rachel-mcp; env PROPOSAL_PUBLIC_BASE overrides the base). Was http://3.138.180.46/proposals/bevvi-proposal-<epoch>.pdf
+  (no HTTPS, enumerable). nginx bevvi-mcp.conf has the same regex-limited location (Content-Disposition inline, noindex,
+  30d expires; backup in config/). Email attachments use the same name. PDFs older than 90 days are deleted nightly
+  (ops/proposal-cleanup.sh from qa/nightly.sh, bevvi-proposal*.pdf only, logs/proposal-cleanup.log; proposal-items kept). Address geocoding: Google Maps (geocodeAddress in server.js).
+- Proposal guard = self-correcting loop (DC, Oct 13: "if you see discrepancies like this, it corrects by itself"; Sean's
+  NYC quote went out billed to Gen II Fund with his Boston address). Live: every /chat reply carrying a proposal PDF
+  (Slack, WhatsApp, email, rachel_chat; installed after the events wrapper in /chat) is checked by rachel/proposal-guard.js
+  BEFORE it leaves, against the customer's own words: an address in this message (zip-less ones geocoded), the client the
+  email subject names (unless the customer named the printed client in this message / the thread's first email, or set it),
+  a date in this message, and whether the lines' store serves the printed address. A fixable mismatch = session fixed
+  (address/zip, savedClientName, savedEventDate, lastProposalUrl), PDF regenerated, link + names swapped in the reply
+  ([proposal-guard] CORRECTED); lines from the wrong store with no stated address = [proposal-guard] NOT corrected.
+  Each -> RACHEL_DATA_DIR/self-corrections.jsonl -> monitor detector self_correction (high; not corrected = critical; QA
+  skipped) -> nightly fixer (in scope.yaml fix_detectors) fixes the cause. The connector's rachel_generate_proposal is not
+  guarded: its client/address/date come straight from the client's tool input, and its lines carry no store id.
+  /internal/session-basket also takes address + zip (a session's delivery address corrected by hand), and loading
+  from_proposal restores that PDF's fees. The guard also checks the reply's stated totals against the PDF's (rewritten
+  from the PDF, field "totals") and the sender's own name billed as client while the subject names one.
+- Proposal fees (Oct 13, Sean: "tax to 8.8875% / tip $50 flat / delivery $0" — the LLM's reply had them, the PDF kept
+  9% / 5% / $25, billed the sender and lost the address): read in code (tax-command.js fees: tax %, service %, tip % or $,
+  delivery $; "delivery to <address>" is never a fee) -> state.proposalOpts for the session -> every path (in-code
+  proposal, email quote PDF, the LLM's generate_proposal — customer fees override the LLM's) -> generate-proposal.js
+  proposalTotals (exact % labels; fees + totals saved in proposal-items) and every in-chat estimate (server.js estimateFor).
+  Since Nov 10 the ORDER carries them too (DC: "the delivery fee and the service fee should carry to the create order, and the
+  tip as well") — see orderFeesFor below. The LLM's generate_proposal keeps the saved client unless this
+  message names its own; "Delivery fee" in its notes no longer drops the delivery address. Scenario 102.
+- Proposal requests: phrase list + "<verb> ... proposal/pdf" (not negated/a question). A basket proposal (2+ lines) is
+  generated IN CODE from the basket after client + date, reply and link written in code; the LLM is only a fallback.
+  A repeat proposal in a session reuses the saved client + date and goes straight to the PDF (never a bottle count).
+  The event date is cleaned by rachel/event-date.js (date step AND shopping-agent generate_proposal, every path):
+  "Oct 6th, thanks Rache" -> "October 6, 2026"; no year = next upcoming; a year already past -> next occurrence.
+  A quote email's date = findEventDateIn: item lines ("2 x Sun Cruiser") skipped; a weekday only as "on/this/next Saturday".
+  Options shown next to a basket ("two options for the prosecco...") are kept (state.shownOptions); a proposal request
+  that asks for the options/alternatives lists them in the PDF per basket line at its qty with the CHANGE to the total
+  (rachel/proposal-options.js, both the code and LLM paths); totals stay on the basket; "without the options" drops them.
+  A change to the client/date of a sent proposal ("remove X from the date", "client should be Y", "date: Oct 7") is
+  applied in code and the PDF regenerated (parseProposalFieldEdit). Turns answered in code are recorded in the LLM
+  history (recordTurn llmRan=false) — else the LLM denies a PDF it never saw being sent.
+  Any LLM-generated proposal reply gets the real URL (rachel.js replaces a placeholder like "<url|...>").
+- Proposal options from the alternatives search are kept too (proposal-options.js groupsFromResult labels by r.query);
+  the in-code proposal retries a dropped shopping-agent fetch once (F-0021).
+- The LLM's generate_proposal/place_order use the LIVE basket (state.lastLineItems after this turn's edits) and the
+  saved event date/client when it omits them. In a client edit the LAST client statement wins ("it should be just Goody").
+- Tax / proposal address (tax-command.js, Oct 5 DC): "the tax should be 0", "Estimated tax (10%): $79.16 is 0", "tax
+  exempt" -> state.taxExempt for the session: every estimate (basket, order summary, LLM-written totals corrected in
+  code [tax]), proposalOpts.tax_exempt on every PDF; "add the tax back" restores. "take out the delivery address from
+  the proposal" -> state.proposalHideAddress (in-code + LLM proposals). Either one regenerates a sent proposal in code.
+- Proposals: a ONE-line basket is generated in code too (the LLM said "ready" with no PDF); "None" as the event date is
+  remembered (state.eventDateNone) so a repeat proposal never re-asks client/date; the shopping-agent refuses a
+  proposal with no lines or a $0 line ([generate_proposal] REFUSED). A confirm_substitute whose original is no longer in
+  the basket keeps the replacement line's qty (44x La Marca became 1x).
