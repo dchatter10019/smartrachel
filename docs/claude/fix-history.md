@@ -380,3 +380,16 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   went to the LLM ("I'll keep LALO at 3 ... when we rebuild"). Now skipped only for a PICK of the offer (turn reader
   pick_option); an applied edit drops the stale offer. Scenario 237 (email), unit stock.test.js "liqueur".
 
+## Dec 8 — Slack checkout ignored "Name: / Phone: / email:" (Bill Zacchi), plus the tip and delivery fee in it
+- DC answered "Ordering as Inge Pham-Swann ... — tell me if any of that should change" with a labeled block: Name / Phone
+  <tel:...|914-262-5520> / email <mailto:...|...> / Tip: $0 / Delivery Fees: $125 / date / time / driver note. The order stayed
+  under Inge, the tip was asked again, delivery stayed $25; at the summary the same block (and "Name: Bill Zacchi" alone) got
+  "Please confirm".
+- (1) Slack's tel / mailto links made every model reading fail its quote check: /chat now unwraps them at the entry, for every
+  reader ("[chat] Slack phone / email links unwrapped"). (2) order-reader.js chat prompt: a name / phone / email given as the
+  order's details is the CUSTOMER contact even when the driver note says to call that person (it was filed as on_site).
+  (3) details step: fees in the answer are applied (fact reader first, applyFeeCommands(state, text, modelFees)) and the tip
+  is not asked again. (4) confirm step: a contact change is the model's (turn reader order_details + order reader values);
+  the change-verb word pattern is only the no-reading fallback; fees in the same message go on to the fee block.
+  Scenario 238 (summary step); the "Ordering as" step checked by hand on staging (QA identities have no saved contact).
+

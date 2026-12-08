@@ -1177,8 +1177,8 @@ const feeArgs = po => Object.fromEntries(FEE_KEYS.filter(k => po && typeof po[k]
 // message): applied to the session like the [fees] block in the ready turn. Returns what was set ("delivery $0.00"), or ''.
 // Nov 10 (DC): "even.. and also the delivery charge should be 0 and service charge should be 8%" built the package and
 // dropped both fees.
-function applyFeeCommands(state, text) {
-  const fc = TAXCMD.fees(text), tc = TAXCMD.read(text);
+function applyFeeCommands(state, text, modelFees) {
+  const fc = modelFees || TAXCMD.fees(text), tc = TAXCMD.read(text);
   if (!fc && !tc) return '';
   const po = Object.assign({}, state.proposalOpts || {});
   if (tc) { state.taxExempt = tc === 'zero'; po.tax_exempt = state.taxExempt; }
@@ -2388,6 +2388,13 @@ app.post('/chat', async (req, res) => {
   // A caller that sends no context object (Oct 5, F-0017: a hand-run curl) crashed the turn at context.saved_zip = ...
   // and the customer got "I hit a snag". Every channel sends one; a missing one is now an empty one.
   if (!context || typeof context !== 'object') { if (context !== undefined) console.log('[chat] context was not an object — treated as empty'); context = {}; }
+  // Slack phone / email links (<tel:9142625520|914-262-5520>, <mailto:x@y.com|x@y.com>) unwrapped to the text the customer typed,
+  // before any reader sees the message (Dec 8, DC on Slack: every reading of "Phone: 914-262-5520" failed the quote check —
+  // "reading NOT used — quote not in the message" — so the contact block was never read). Mechanical parsing (rule 11).
+  if (typeof message === 'string' && /<(?:tel|mailto):[^|>]*\|[^>]*>/i.test(message)) {
+    message = message.replace(/<tel:[^|>]*\|([^>]*)>/gi, '$1').replace(/<mailto:[^|>]*\|([^>]*)>/gi, '$1');
+    console.log('[chat] Slack phone / email links unwrapped');
+  }
   // Photos / scans of an order (from WhatsApp media or Slack file uploads): transcribe
   // with vision, show the customer what was read, and run the list through the normal
   // pipeline (age/address gating and the custom_list build all apply unchanged).
@@ -7509,6 +7516,13 @@ app.post('/chat', async (req, res) => {
      // only the time was read; the order went out under the prefilled name + phone). Code first, then the fact reader.
      if (state.orderData.contactOffered && !state.orderData.datetime_validated) {
       state.orderData.contactOffered = false;
+      // Fees in the same answer ("Tip: $0 / Delivery Fees: $125" with the contact and the time; Dec 8, DC on Slack): the fee block
+      // does not run inside checkout, so they were dropped and the tip was asked again. The model's reading first (fact reader).
+      try {
+        const fsD = FR.feesShape(((await FR.factsFor(message, { qa: isQA })) || {}).fees);
+        const saidD = applyFeeCommands(state, message, fsD || null);
+        if (saidD) { { const tcD = orderFeesFor(state).tipChoice; if (tcD) { state.orderData.tipChoice = tcD; state.savedTipChoice = null; } } saveFlowState(); console.log('[order] fees given with the delivery time (' + (fsD ? 'the model' : 'the patterns') + '): ' + saidD); }
+      } catch (e) { console.log('[order] fee reading with the delivery time failed: ' + e.message); }
       let cc = null; try { cc = contacts.contactChangeIn(message); } catch (e) {}
       // The model's form first (Nov 30: "tomorrow 5pm ET, buzzer 4B and call Diana 212-555-0100" — the pattern took Diana's
       // on-site phone as the CUSTOMER's phone and dropped the note; "..., it's Jordan Smith" took the name and lost the time).
@@ -7649,7 +7663,24 @@ app.post('/chat', async (req, res) => {
       // (0.82) but the message fell to the generic re-confirm and nothing changed.
       const cleanMsgC = message.replace(/<tel:[^|>]*\|([^>]*)>/g, '$1').replace(/<mailto:[^|>]*\|([^>]*)>/g, '$1').replace(/<([^>]+)>/g, '$1');
       const wantsContactChange = /\b(change|update|use|switch|different|instead|correct|fix|make it|set)\b/i.test(cleanMsgC) && /\b(phone|number|cell|mobile|email|e-mail|name)\b/i.test(cleanMsgC);
-      if ((cls === 'change_contact' || wantsContactChange) && !yesWords.some(w => msgLower === w)) {
+      // THE MODEL DECIDES (rule 11; Dec 8, DC on Slack): "Name: Bill Zacchi / Phone: 914-262-5520 / email: kristi@..." at the
+      // summary has no change verb, so the word pattern never fired and the order stayed under the saved contact. The turn
+      // reader decides it is order details; the order reader reads the customer's name / phone / email (not an on-site contact).
+      const detailsC = !yesWords.some(w => msgLower === w) && await modelDecides('order', sessionKey, message, c => readsIntent(c, 'order_details'), () => cls === 'change_contact' || wantsContactChange);
+      const fkC = detailsC ? await readChatOrder(cleanMsgC) : null;
+      if (fkC) {
+        const changed = [], od = state.orderData, d10 = x => String(x || '').replace(/\D/g, '').slice(-10);
+        if (fkC.name && fkC.name.value.split(/\s+/).length >= 2 && fkC.name.value.toLowerCase() !== String(od.name || '').toLowerCase()) { od.name = fkC.name.value; changed.push('name'); }
+        if (fkC.phone && d10(fkC.phone.value) !== d10(od.phone)) { od.phone = d10(fkC.phone.value); changed.push('phone'); }
+        if (fkC.email && fkC.email.value.toLowerCase() !== String(od.email || '').toLowerCase()) { od.email = fkC.email.value; changed.push('email'); }
+        if (changed.length) {
+          state.savedCustomer = { name: od.name, phone: od.phone, email: od.email };
+          saveFlowState();
+          let feesToo = false; try { feesToo = !!(TAXCMD.fees(message) || TAXCMD.read(message) || FR.feesShape(((await FR.factsFor(message, { qa: isQA })) || {}).fees)); } catch (e) {}
+          console.log('[order] contact change at confirm (the model) -> ' + changed.join(',') + (feesToo ? ' — fees in the same message: the fee block shows the summary' : ''));
+          if (!feesToo) return renderOrderSummary(state, email, format, res);
+        } else console.log('[order] details at confirm — the model read no contact change');
+      } else if ((cls === 'change_contact' || wantsContactChange) && !yesWords.some(w => msgLower === w) && !detailsC) {
         const phoneM = cleanMsgC.match(/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/);
         const emailM = cleanMsgC.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
         const nameM  = /\bname\b/i.test(cleanMsgC) ? cleanMsgC.match(/\bname\b\s*(?:to|is|:)?\s*([A-Z][a-zA-Z'-]+(?:\s+[A-Z][a-zA-Z'-]+)+)/) : null;

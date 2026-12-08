@@ -48,7 +48,11 @@ function customerOnly(t) {
 // Chat checkout (Slack, WhatsApp, rachel_chat; Nov 30, DC: "build it"): the same form for ONE chat message answering Rachel's
 // checkout question ("tomorrow at 4 pm est" saved "est" as the driver note — the text after the time was taken as the note).
 const CHAT_NOTE = 'THIS IS A CHAT MESSAGE, not an email: treat the NEW MESSAGE as the new email (from "new"). A time zone ("est", "ET", '
-  + '"Pacific") or a date after the time is the delivery zone / date, never instructions.';
+  + '"Pacific") or a date after the time is the delivery zone / date, never instructions. '
+  + 'A name / phone / email given as the order\'s details ("Name: Bill Zacchi\\nPhone: 914-262-5520\\nemail: kristi@x.com", '
+  + '"it\'s Jordan Smith, 646-555-0100") — answering Rachel\'s "Ordering as ... — tell me if any of that should change", or at the '
+  + 'order summary — is the CUSTOMER contact (contact), replacing the one Rachel showed, even when the driver note also says to '
+  + 'call that person. on_site is only a person named as the on-site / delivery contact or POC, or only inside the driver note.';
 function prompt(newText, o) {
   if (o.chat) {
     return CHAT_NOTE + '\nTODAY: ' + o.today + '\nWHAT THE ORDER STILL NEEDS: ' + ((o.needs || []).join('; ') || 'delivery date/time, driver instructions') + '\n\n'
