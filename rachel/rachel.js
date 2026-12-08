@@ -1048,6 +1048,13 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
         if (result.full_bar_note) { console.log('[tool] full_bar_note withheld from the model — appended in code'); delete result.full_bar_note; }
         if (result.beer_note) { console.log('[tool] beer_note withheld from the model — appended in code'); delete result.beer_note; }
         if (result.mixers_note) { console.log('[tool] mixers_note withheld from the model — appended in code'); delete result.mixers_note; }
+        // OVER BUDGET at the customer's own quantities (functions.js over_budget_note, Dec 8 — Sean's quote was trimmed to fit
+        // instead): said in code under the reply; the model only learns the counts are the customer's and are kept.
+        if (result.over_budget_note) {
+          if (sessionState && String(sessionState.replyNote || '').indexOf(result.over_budget_note) < 0) { sessionState.replyNote = (sessionState.replyNote ? sessionState.replyNote + '\n\n' : '') + result.over_budget_note; console.log('[budget] over-budget note appended in code (the customer\'s quantities kept)'); }
+          result.budget_limits = 'The customer\'s own quantities are over their budget and were KEPT. A note under your reply (added in code) says by how much — do not repeat it, and never lower a count yourself.';
+          delete result.over_budget_note;
+        }
         // STOCK (stock.js, DC Nov 14): what the store has of a product the customer named + similar products is said in code
         // (server.js replyNote, numbered so "1" adds it — state.pendingStock). The model only learns that a note follows.
         try {

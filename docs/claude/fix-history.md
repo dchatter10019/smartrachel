@@ -360,3 +360,23 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   change to happen". DC chose: cap first (unchanged), allow on insist. Turn reader asks.over_stock; add-item adds the whole
   count; list / package builds keep a named product's count (stock.js enforce keepNamed). Detail: catalog-search.md STOCK
   OVERRIDE. Staging: "add 500 Tito's anyway" after "only 23" -> 500 in the cart; a fresh "add 500 Tito's" still capped at 23.
+
+## Dec 8 — Sean's "Alcohol Request" email: counts cut to fit the budget, coffee liqueur -> Jägermeister, empty compare
+- Quote 1: "Woodford Reserve Bourbon" / "3 × 1L" (x4 spirits) with a $500-650 budget -> 1x Woodford, 1x LALO, 2x Ketel, 2x
+  Bulleit. functions.js QUANTITY-FIRST budget fit's last-resort trim cut the counts the customer gave, silently. Now a count
+  the customer gave (customer_qty) is never trimmed and a product they named is never downgraded; over budget at their
+  quantities -> over_budget_note ("about $924 — about $274 over your $650 budget. I kept your quantities ...") in code
+  (rachel.js replyNote; shopping-agent forwards it; connector presentation shows it word for word). Rachel's picks still fit.
+- "Mr Black Coffee Liqueur" -> Black Irish (Irish cream, any liqueur near $35) -> stock SWAPPED to Jägermeister (herbal).
+  stock.js liqueurFamily (catalog names: coffee / chocolate / cream / herbal / orange / almond ...): a liqueur stand-in and a
+  stock swap stay in the family the customer asked (the line's label); none -> "<family> liqueur" searched -> not carried.
+- "don't change the quantity from the original ask. Bump ... all to 3" -> an EMPTY "Your original request vs the current quote"
+  (server.js OC.isCompareAsk matched "original ask"; parseRequest reads no lines from "Name" / "3 × 1L" layouts). The compare
+  route is now the model's (asks.compare_original and no ops; the pattern is the logged fallback); the "make the changes" yes
+  too; originalRequestFor() uses the fact reader's adds when the layout gives no lines; an empty compare is never sent.
+- "Keep the Woodford, LALO ... all at 3" was read by the fact reader as unit_corrections -> quote-edits "Not in the quote, so
+  nothing to change: 3 bottles/cans of Woodford ..." — prompt: a plain count change / keep is never a unit correction.
+- The edit reader was skipped while a stock offer was held (state.pendingStock): "keep LALO at 3" after the LALO stock note
+  went to the LLM ("I'll keep LALO at 3 ... when we rebuild"). Now skipped only for a PICK of the offer (turn reader
+  pick_option); an applied edit drops the stale offer. Scenario 237 (email), unit stock.test.js "liqueur".
+

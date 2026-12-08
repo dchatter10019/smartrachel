@@ -1789,6 +1789,19 @@ async function placedOrderRead(sessionKey, message, po) {
   if (diff.length) console.log('[order-change] placed order ' + (po && po.order_id) + ': the model read ' + JSON.stringify(r) + ', the patterns differ on ' + diff.join(', ') + ' — the model decides');
   return out;
 }
+// The ORIGINAL REQUEST's lines for a compare: the layout parser's (original-compare.js parseRequest); when it reads none, the
+// model's reading of that message (fact reader adds). Dec 8, Sean ("Woodford Reserve Bourbon" / "3 × 1L" on the next line):
+// the parser read 0 lines and "Your original request vs the current quote:" went out empty, every line "not in your request".
+async function originalRequestFor(st) {
+  const orig = String((st && st.originalRequest) || '');
+  try { if (require('./original-compare.js').parseRequest(orig, (st && st.onHand) || []).length) return orig; } catch (e) {}
+  try {
+    const f = await require('./fact-reader.js').factsFor(orig, { qa: !!(st && st.qa) });
+    const adds = ((f && f.adds) || []).filter(a => a && a.product && Number(a.qty) > 0);
+    if (adds.length) { console.log('[original-compare] the layout gave no list lines — the model\'s reading of the original request: ' + adds.map(a => a.qty + ' x ' + a.product).join('; ')); return adds.map(a => '- ' + a.qty + ' x ' + a.product).join('\n'); }
+  } catch (e) { console.log('[original-compare] original request not read: ' + e.message); }
+  return orig;
+}
 // The model's yes / no on a reading: true / false / null (no decision).
 function readsIntent(chk, ...intents) { return !!(chk && chk.intents.some(i => intents.includes(i))); }
 // Rule 11 (DC, Dec 5: "change all of it as I said before"): what a message MEANS is the turn reader's checked reading; the old
@@ -1941,7 +1954,8 @@ async function callRachel({ sessionKey, message, context, format, gbrainContext,
   if (stateForEmail.originalRequest && (await modelDecides('original-compare', sessionKey, message, c => c.asks.compare_original, () => /\b(?:original|initial|first|earlier)\s+(?:request|order|list|ask|email)\b|\bwhat i (?:asked|requested)\b|\bmatch(?:es)?\s+(?:my|the)\s+(?:request|list|order)\b/i.test(message)))) {
     try {
       const OC = require('./original-compare.js');
-      const cmp = OC.compare(stateForEmail.originalRequest, basketBefore, stateForEmail.onHand || []);
+      const cmp = OC.compare(await originalRequestFor(stateForEmail), basketBefore, stateForEmail.onHand || []);
+      if (!cmp.rows.length) throw new Error('no lines read from the original request — no comparison given');
       const table = OC.render(cmp);
       console.log('[original-compare] ' + cmp.rows.length + ' requested line(s): ' + cmp.rows.map(r => r.status).join(',') + (cmp.extra.length ? ' | extra: ' + cmp.extra.length : '') + '\n' + table);
       channelNote += '\n\n## ORIGINAL REQUEST vs BASKET (computed in code from the basket — this is the answer; report every SHORT / NOT IN BASKET / extra line exactly as listed, do not re-derive or contradict it)\n' + table;
@@ -4802,7 +4816,8 @@ app.post('/chat', async (req, res) => {
     try {
       const OC = require('./original-compare.js');
       const fixes = state.pendingCompareFixes;
-      if (fixes && fixes.length && !state.orderStep && !state.proposalStep && OC.isApplyAsk(message)) {
+      // The model decides (rule 11): a yes to "want me to make those changes?"; isApplyAsk is the logged no-reading fallback.
+      if (fixes && fixes.length && !state.orderStep && !state.proposalStep && (await modelDecides('original-compare', sessionKey, message, c => readsIntent(c, 'confirm_yes') && !c.ops.length, () => OC.isApplyAsk(message)))) {
         let itemsF = []; try { itemsF = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
         const applied = [];
         for (const f of fixes) {
@@ -4823,9 +4838,13 @@ app.post('/chat', async (req, res) => {
           return res.json({ text: txt, response: txt });
         }
       } else if (fixes) delete state.pendingCompareFixes;
-      if (state.originalRequest && !state.orderStep && !state.proposalStep && OC.isCompareAsk(message)) {
+      // The model decides (rule 11; Dec 8, Sean: "don't change the quantity from the original ask. Bump ... all to 3" matched the
+      // "original ask" pattern and got a comparison instead of the 5 changes the readers read): a compare ask that changes
+      // nothing. isCompareAsk is the logged no-reading fallback.
+      if (state.originalRequest && !state.orderStep && !state.proposalStep && (await modelDecides('original-compare', sessionKey, message, c => c.asks.compare_original && !c.ops.length, () => OC.isCompareAsk(message)))) {
         let itemsC = []; try { itemsC = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
-        const cmp = OC.compare(state.originalRequest, itemsC, state.onHand || []);
+        const cmp = OC.compare(await originalRequestFor(state), itemsC, state.onHand || []);
+        if (!cmp.rows.length) throw new Error('no lines read from the original request — no comparison sent');
         const r = OC.reply(cmp, state.onHand || []);
         console.log('[original-compare] reply written in code: ' + cmp.rows.map(x => x.status).join(',') + (cmp.extra.length ? ' | extra: ' + JSON.stringify(cmp.extra) : '') + (r.fixes.length ? ' | fixes offered: ' + JSON.stringify(r.fixes) : ''));
         if (r.fixes.length) state.pendingCompareFixes = r.fixes;
@@ -5125,7 +5144,11 @@ app.post('/chat', async (req, res) => {
     const erList = trE ? (trE.intents[0] === 'product_list' || (readsIntent(trE, 'new_order') && !trE.ops.some(o => o.op !== 'add_new')))
       : (!!OW.listItems(message, { emptyBasket: cartEmpty(state) }) || /\b(?:re-?build|start over|new (?:list|order|basket|cart)|from scratch)\b/i.test(message));
     if (trE && erList) console.log('[edit-reader] not read — the model read ' + trE.intents.join('+') + ' (the list builder\'s)');
-    if (!erList && !state.orderStep && !state.proposalStep && !state.emailReplace && !state.replacingOrder && !isInternalMsgEarly(message) && !(state.orderData && message === state.orderData.delivery_datetime) && !state.pendingStock) {
+    if (!erList && !state.orderStep && !state.proposalStep && !state.emailReplace && !state.replacingOrder && !isInternalMsgEarly(message) && !(state.orderData && message === state.orderData.delivery_datetime)
+      // A held stock offer ("Reply with a number and I'll add 1 of it") takes only a PICK of it (the model decides); any other change
+      // is read here. Dec 8, Sean-style email: "keep the LALO at 3" after the LALO stock note was never applied (the edit reader
+      // was skipped while state.pendingStock was set) and the LLM promised "I'll keep LALO at 3 ... when we rebuild".
+      && !(state.pendingStock && (trE ? readsIntent(trE, 'pick_option') : true))) {
       const ctxR = erCtx();
       const rd = ctxR.basket.length ? await ER.read(message, ctxR).catch(() => null) : null;
       if (rd) { try { rd.onHandModel = (((await FR.factsFor(message, { qa: isQA }).catch(() => null)) || {}).on_hand) || null; } catch (e) {} }
@@ -5266,6 +5289,7 @@ app.post('/chat', async (req, res) => {
           try { itR = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
         }
         editReaderDone = done.length > 0;
+        if (editReaderDone && state.pendingStock) { console.log('[edit-reader] held stock offer dropped — the basket was changed instead'); state.pendingStock = null; }
         console.log('[edit-reader] APPLIED in code: ' + JSON.stringify(done) + (failed.length ? ' | NOT done: ' + JSON.stringify(failed) : '') + ' | also: ' + JSON.stringify(rd.also));
         const diffs = ER.disagreement(v.ops, rv);
         if (diffs.length) FR.gap('basket_edits', 'disagree', rv, v.ops.map(o => o.op + ' ' + (o.item ? o.item.name : '') + (o.product ? ' -> ' + o.product.name : '') + (o.qty ? ' x' + o.qty : '')), Object.assign({}, frCtx, { said: message }));

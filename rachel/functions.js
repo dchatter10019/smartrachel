@@ -1437,6 +1437,16 @@ async function buildPackage(iv) {
           console.log('[buildPackage] ALTERNATIVE type for '+JSON.stringify(np.name)+': '+origT+' — '+sameT.length+' candidate(s) of that type'+(viaT?' (searched "'+viaT+'")':' of '+alt0.length+' "'+sq0+'" result(s)'));
           if (!sameT.length){console.log('[buildPackage] UNAVAILABLE (no '+origT+' stand-in here — a different type is never substituted):', JSON.stringify(np.name));unavailable.push(np.name);continue;}
           alt0=sameT;
+          // A liqueur stands in only for one of its family (stock.js liqueurFamily, catalog names): Dec 8, Sean's "Mr Black Coffee
+          // Liqueur" -> Black Irish Irish Cream (43 liqueurs, ranked by price only). None here -> "<family> liqueur" searched; none -> not carried.
+          var famL=origT==='spirit:liqueur'?STOCK.liqueurFamily(np.name):'';
+          if (famL) {
+            var famC=alt0.filter(function(p){return STOCK.liqueurFamily(p.name)===famL;});
+            if (!famC.length) famC=(await doSearch(famL+' liqueur')).filter(function(p){return !isMini(p)&&DT.typeOf(p)===origT&&STOCK.liqueurFamily(p.name)===famL;});
+            console.log('[buildPackage] ALTERNATIVE for '+JSON.stringify(np.name)+': '+famL+' liqueur family — '+famC.length+' of that family');
+            if (!famC.length){console.log('[buildPackage] UNAVAILABLE (no '+famL+' liqueur here — another family is never substituted):', JSON.stringify(np.name));unavailable.push(np.name);continue;}
+            alt0=famC;
+          }
         }
         if (!alt0.length){console.log('[buildPackage] UNAVAILABLE (no search results'+(sq0?', no "'+sq0+'" alternative':', no style words to search')+'):', JSON.stringify(np.name));unavailable.push(np.name);continue;}
         // The container asked for leads: a canned line's stand-in is a can when one fits. Real (Oct 29, Sean): "ARCHER
@@ -2281,6 +2291,13 @@ async function buildPackage(iv) {
     // only decrement quantity as a last resort once no cheaper product exists.
     var downgraded={};
     var guard=0;
+    // The customer's own lines are never fitted to the budget (Dec 8, Sean's email "Alcohol Request": "Woodford Reserve
+    // Bourbon 3 x 1L" ... with a $500-650 budget was quoted at 1x Woodford, 1x LALO, 2x Ketel One, 2x Bulleit — the last-resort
+    // trim cut the counts he gave, silently). A count the customer gave is never trimmed; a product they named is never
+    // downgraded to another one. Over budget at their quantities: kept, and the reply says by how much (over_budget_note).
+    var custQty=function(li){ return !!li.customer_qty; };
+    var custNamed=function(li){ if (li.customer_qty && li.match && li.match.kind==='exact') return true; try { return !!(li.label && li.match && require('./search-match.js').keyOf(String(li.label)).length); } catch (e) { return false; } };
+    for (var ip=0;ip<lineItems.length;ip++) if (custNamed(lineItems[ip])) downgraded[ip]=true;
     while (productTotal()>productBudget&&guard<50) {
       guard++;
       // Iterate: each pass re-derives ceilings from the now-cheaper basket, so the tier
@@ -2398,9 +2415,9 @@ async function buildPackage(iv) {
       var idxQ=-1,bestQ=0;
       for (var i3=0;i3<lineItems.length;i3++) {
         var subQ=lineItems[i3].qty*lineItems[i3].price;
-        if (lineItems[i3].qty>1&&subQ>bestQ){bestQ=subQ;idxQ=i3;}
+        if (lineItems[i3].qty>1&&subQ>bestQ&&!custQty(lineItems[i3])){bestQ=subQ;idxQ=i3;}
       }
-      if (idxQ<0) break;
+      if (idxQ<0) { var keptL=lineItems.filter(function(l){return custQty(l)||custNamed(l);}); if (keptL.length) console.log('[buildPackage] QUANTITY-FIRST over budget at the customer\'s own lines — kept, never trimmed / downgraded: '+keptL.map(function(l){return l.qty+'x '+l.name;}).join('; ')+' | product total $'+productTotal()+' vs product budget $'+productBudget); break; }
       console.log('[buildPackage] QUANTITY-FIRST last-resort qty trim',lineItems[idxQ].name,lineItems[idxQ].qty,'->',lineItems[idxQ].qty-1);
       lineItems[idxQ].qty-=1;
     }
@@ -2498,6 +2515,14 @@ async function buildPackage(iv) {
     unavailable_qty:JSON.stringify(isCustom&&plannedQty?namedProducts.reduce(function(o,np,ix){ if(unavailable.indexOf(np.name)>=0&&plannedQty[ix]) o[np.name]=plannedQty[ix].qty; return o; },{}):{}),
     brand_substitutions:(typeof brandSubstitutions!=='undefined'?brandSubstitutions:[]).join("; "),
     stock_short:stockShort.length?JSON.stringify(stockShort):"", stock_note:STOCK.noteFor(stockShort), stock_swaps:stockSwaps,
+    // Over the budget at the customer's own quantities (kept, Dec 8): said in code under the reply (rachel.js -> replyNote).
+    over_budget_note:(function(){
+      if (isQuoteMode||!(totalBudget>0)||!lineItems.some(function(l){return !!l.customer_qty;})) return '';
+      var estT=Math.round((pt*1.25+25)*100)/100;
+      if (!(pt>productBudget+0.5)||!(estT>totalBudget)) return '';
+      console.log('[buildPackage] over budget at the customer\'s quantities: estimated $'+estT.toFixed(2)+' vs budget $'+totalBudget+' — said in the reply');
+      return 'Heads-up: at the quantities you asked for, the estimated total is about $'+Math.round(estT).toLocaleString('en-US')+' — about $'+Math.round(estT-totalBudget).toLocaleString('en-US')+' over your $'+Math.round(totalBudget).toLocaleString('en-US')+' budget. I kept your quantities; tell me if you\'d like cheaper picks for any line, or fewer of anything.';
+    })(),
     total_drinks:String(totalDrinks), drinks_per_person:String(baseDpp), full_bar_note:fullBarNote, beer_note:beerNote,
     category_needs:categoryNeeds?JSON.stringify(categoryNeeds):"", summary:summary };
 }

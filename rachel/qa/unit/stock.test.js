@@ -74,6 +74,15 @@ ok('offered as "with N in stock": known counts only', S.similar(titos, pool, 9, 
   ok('override note: says what the store shows and that the 50 were kept', /only 41 in stock/.test(kNote) && /kept the 50/.test(kNote) && !/Reply with a number/.test(kNote));
   const keptPick = await S.enforce([{ label: 'vodka', name: titos.name, qty: 50, price: 24.19, size: '750ML', product_id: 'T' }], { rowFor: l => byId[l.product_id], search, keepNamed: true });
   ok('override: Rachel\'s own pick is still swapped / split (not the customer\'s product)', !(keptPick.lines.length === 1 && keptPick.lines[0].qty === 50 && keptPick.lines[0].name === titos.name));
+  // Dec 8, Sean: "Mr Black Coffee Liqueur" -> Black Irish (cream, 1 in stock) -> SWAPPED to Jägermeister Herbal. A liqueur
+  // stays in the family the customer asked for (the line's label), else the pick's.
+  const liq = [{ name: 'Jägermeister Herbal Liqueur - 750 ML', price: 28.59, sizeStr: '750ML', category: 'Liquor', subCategory: 'Liqueur', inventory: 4 },
+    { name: 'Kahlúa Coffee Liqueur - 750 ML', price: 26.99, sizeStr: '750ML', category: 'Liquor', subCategory: 'Liqueur', inventory: 9 }];
+  const bi = { label: 'Mr Black Coffee Liqueur 750mL', name: 'Black Irish Original Irish Cream Liqueur - 750 ML', price: 29.99, size: '750ML', category: 'Liquor', subCategory: 'Liqueur' };
+  const simL = S.similar(bi, liq, 2);
+  ok('liqueur: a coffee ask is never covered by an herbal liqueur', !simL.some(r => /J[aä]germeister/.test(r.name)));
+  ok('liqueur: the coffee liqueur is the stand-in', simL.length === 1 && /Kahl/.test(simL[0].name));
+  ok('liqueur family read off catalog names', S.liqueurFamily('Mr Black Coffee Liqueur') === 'coffee' && S.liqueurFamily('Baileys Original Irish Cream') === 'cream' && S.liqueurFamily('Hiram Walker Creme de Cacao') === 'chocolate');
   if (failed) { console.log(failed + ' failed'); process.exit(1); }
   console.log('all passed');
 })();

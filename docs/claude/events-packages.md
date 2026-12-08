@@ -122,3 +122,7 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   from request + serving_mix, which also passes no_wine_types — "no sparkling" never reached Voiceflow's builds); SIZE ONLY
   regenerates a sent proposal in an email thread (or when asked; [size-only] proposal regenerated); remainderOf drops an
   email's greeting / sign-off ("Thanks, Sean" went on to the model as "Sean").
+- BUDGET FIT never touches the customer's own lines (Dec 8, Sean): QUANTITY-FIRST downgrades / last-resort trims only Rachel's
+  picks; a count the customer gave and a product they named are kept, and over budget at their quantities the reply says by how
+  much (functions.js over_budget_note, appended in code). Detail: fix-history.md Dec 8.
+

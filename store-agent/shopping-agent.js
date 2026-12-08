@@ -1113,6 +1113,7 @@ async function executeTool(name, input) {
       full_bar_note: result.full_bar_note || '',
       beer_note: result.beer_note ? result.beer_note + ' Say this in one plain line — no question.' : '',
       stock_note: result.stock_note || '',   // stock.js: a named product the store has too few of + similar ones (appended in code on /chat)
+      over_budget_note: result.over_budget_note || '',   // functions.js: the customer's own counts kept over the budget (Dec 8; appended in code)
       stock_short: result.stock_short || '',
       supply_check: supply.text,
       tier_warning: result.tier_warning ? lowWineTier(result.line_items) : '',
@@ -1277,6 +1278,7 @@ async function executeTool(name, input) {
       supply_check: supply2.text,
       beer_note: result.beer_note ? result.beer_note + ' Say this in one plain line — no question.' : '',
       stock_note: result.stock_note || '',
+      over_budget_note: result.over_budget_note || '',   // functions.js: the customer's own counts kept over the budget (Dec 8; appended in code)
       stock_short: result.stock_short || '',
       tier_warning: result.tier_warning ? lowWineTier(finalItems2) : '',
       ...(input.guests ? eventFacts(finalItems2, input, result.total_drinks) : {})

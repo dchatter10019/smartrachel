@@ -1,0 +1,22 @@
+name: email-named-qty-over-budget
+# Dec 8 (DC: "check the latest email exchanges with Sean.. its not quoting the correct quantities from the request"). Sean's
+# "Alcohol Request" ($500-650 budget, every line "Name" then "3 × 1L" on the next line) was quoted at 1x Woodford, 1x LALO,
+# 2x Ketel One, 2x Bulleit: the budget fit's last-resort trim cut the counts HE gave, silently. Mr Black Coffee Liqueur became
+# Black Irish (Irish cream) then Jägermeister (herbal). His reply "don't change the quantity from the original ask. Bump ...
+# all to 3" got an EMPTY "Your original request vs the current quote" (the "original ask" pattern; the layout parser read
+# no lines) and nothing changed. Now: his counts are kept and the reply says how far over budget; a liqueur stand-in stays in
+# its family (or the line is reported not carried); the compare is the model's call and never empty.
+fresh: true
+tags: [email, lists]
+format: plain
+context: {email_subject: "Alcohol Request", user_name: "QA Tester"}
+turns:
+  - send: "Rachel,\r\n\r\nI need a menu to support the following items:\r\n\r\n*Budget*: $500-$650\r\n\r\nAlcohol\r\nQuantity\r\n\r\n\r\nWoodford Reserve Bourbon\r\n3 × 1L\r\n\r\n\r\nLALO Blanco Tequila\r\n3 × 1L\r\n\r\n\r\nKetel One Vodka\r\n3 × 1L\r\n\r\n\r\nBulleit Rye\r\n3 × 1L\r\n\r\n\r\nRegular Triple Sec\r\n2 × 1L\r\n\r\n\r\nMr Black Coffee Liqueur*\r\n2 × 750mL\r\n\r\n\r\nDisaronno Amaretto                     2 × 1L\r\n\r\n\r\n*Address*: 180 Pearl Street, New York, NY\r\n*Date*: Jan 21st, 2026\r\n\r\nI am 21.\r\n\r\nThanks"
+    expect:
+      matches: "(?is)(?=.*\\b3x Woodford Reserve)(?=.*\\b[23]x LALO)(?=.*\\b3x Ketel One)(?=.*\\b3x Bulleit)(?=.*over your \\$650 budget)"
+      not_matches: "(?i)J[aä]germeister|Irish Cream"
+      log_not_contains: ["last-resort qty trim Woodford", "last-resort qty trim LALO", "last-resort qty trim Ketel", "last-resort qty trim Bulleit"]
+  - send: "Yes, don't change the quantity from the original ask. Keep the Woodford, LALO, Kettle and Bulleit all at 3.\r\n\r\nThanks"
+    expect:
+      not_contains: ["Your original request vs the current quote", "not in your original request"]
+      log_not_contains: ["[original-compare] reply written in code"]

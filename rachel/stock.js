@@ -103,8 +103,12 @@ function similar(line, rows, need, opts = {}) {
       const wl = wk(line); if (wl && wk(r) !== wl) return false; }
     if (sz && sizeKey(r) !== sz) return false;
     if (DT.isNA(r) !== na) return false;
-    if (FLAV.test(String(r.name || '')) && !FLAV.test(String(line.name || ''))) return false;
-    { const lf = flavours(line.name); if (lf.length && !lf.every(w => flavours(r.name).includes(w))) return false; }   // grapefruit stays grapefruit
+    // a liqueur stays in its family — the one the CUSTOMER asked (the line's label) first, else the picked product's
+    const famK = k === 'spirit:liqueur' ? (liqueurFamily(line.label) || liqueurFamily(line.name)) : '';
+    if (famK && liqueurFamily(r.name) !== famK) return false;
+    // (a liqueur's family replaces the flavour guard: "coffee" is the family of a coffee liqueur, not a flavoured variant)
+    if (!famK && FLAV.test(String(r.name || '')) && !FLAV.test(String(line.name || ''))) return false;
+    if (!famK) { const lf = flavours(line.name); if (lf.length && !lf.every(w => flavours(r.name).includes(w))) return false; }   // grapefruit stays grapefruit
     // A grape the line names must be on the stand-in's label too (a Pinot Noir is never "similar" to a Cabernet or a Rioja).
     if (SM.grapesOf(String(line.name || '')).length && (!SM.grapesOf(String(r.name || '')).length || !SM.carriesGrapes(String(line.name || ''), String(r.name || '')))) return false;   // plain Tito's -> never a pineapple vodka
     const rp = Number(r.price) || 0;
@@ -113,6 +117,17 @@ function similar(line, rows, need, opts = {}) {
     return enough(r, need);
   }).sort((a, b) => ((inv(a) === null) - (inv(b) === null)) || Math.abs((+a.price || 0) - price) - Math.abs((+b.price || 0) - price));
 }
+
+// A liqueur's family, read off the catalog NAME (mechanical, like FLAV): a coffee liqueur's stand-in is a coffee liqueur, never
+// an Irish cream or an herbal one (Dec 8, Sean: "Mr Black Coffee Liqueur" -> Black Irish Irish Cream -> Jägermeister Herbal).
+// The more specific families first ("crème de cacao" is chocolate, "coffee cream" is coffee).
+const LIQ_FAMILIES = [['coffee', /\b(?:coffee|espresso|caf[eé]|kahl[uú]a|tia maria|mr\.? black)\b/i], ['chocolate', /\b(?:chocolate|cacao|godiva)\b/i],
+  ['hazelnut', /\b(?:hazelnut|frangelico)\b/i], ['almond', /\b(?:amaretto|almond|disaronno)\b/i], ['orange', /\b(?:orange|triple sec|cura[cç]ao|cointreau|grand marnier)\b/i],
+  ['berry', /\b(?:raspberry|chambord|cassis|blackberry|framboise|berry)\b/i], ['elderflower', /\b(?:elderflower|st[- ]?germain)\b/i], ['melon', /\b(?:melon|midori)\b/i],
+  ['peach', /\bpeach\b/i], ['mint', /\b(?:mint|menthe)\b/i], ['anise', /\b(?:anise|sambuca|ouzo|pastis|absinthe)\b/i], ['cinnamon', /\b(?:cinnamon|fireball)\b/i],
+  ['coconut', /\b(?:coconut|malibu)\b/i], ['herbal', /\b(?:herbal|amaro|j[aä]germeister|chartreuse|b[eé]n[eé]dictine|fernet|galliano|strega|drambuie)\b/i],
+  ['cream', /\b(?:cream|baileys)\b/i]];
+function liqueurFamily(name) { const t = String(name || ''); for (const [k, re] of LIQ_FAMILIES) if (re.test(t)) return k; return ''; }
 
 const FLAV = /\b(coconut|vanilla|citrus|citron|mandrin|mandarin|peach|mango|pineapple|berry|raspberry|strawberry|cherry|apple|pear|apricot|melon|banana|pomegranate|grapefruit|cucumber|elderflower|hibiscus|lemon|lime|orange|grape|watermelon|passion|honey|cinnamon|pepper|jalapen|chocolate|espresso|coffee|caramel|botanical|flavou?red|spiced)\b/i;
 const flavours = n => (String(n || '').toLowerCase().match(new RegExp(FLAV.source, 'gi')) || []).filter(w => !/^(flavou?red|botanical|spiced)$/.test(w));
@@ -267,4 +282,4 @@ const rowOf = p => ({ name: p.name || '', price: Number(p.salePrice || p.price) 
   category: p.category || '', subCategory: p.subCategory || p.subcategory || '', inventory: inv(p), url: p.url || '', product_id: (p.corpProductFilter && p.corpProductFilter.corpProductId) || p.product_id || p.id || '',
   upc: p.upc || '', establishmentId: p.establishmentId || '', _raw: p });
 
-module.exports = { isPlaceholderStore, inv, enough, ignorePlaceholders, similar, enforce, noteFor, sizeKey, termFor, rowOf };
+module.exports = { liqueurFamily, isPlaceholderStore, inv, enough, ignorePlaceholders, similar, enforce, noteFor, sizeKey, termFor, rowOf };
