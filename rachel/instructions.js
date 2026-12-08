@@ -79,7 +79,10 @@ function splitInstructions(message) {
 
 const norm = x => String(x || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 function keywords(instr) { return [...new Set(norm(instr).split(/[^a-z0-9']+/).filter(w => w.length >= 3 && !STOP.has(w) && !/^\d+$/.test(w)))]; }
-const has = (text, w) => new RegExp('\\b' + w.replace(/[.*+?^${}()|[\]\\']/g, '.?') + '\\b').test(text);
+// Apostrophes are ignored on both sides: "6 Titos 750 ML" is the "Tito's Handmade Vodka" line it added (Dec 7, DC on Slack:
+// all 3 lines in the basket, then "I haven't done this one yet: • 6 Titos 750 ML"; \btitos\b never matched "tito's").
+const APOS = /['’‘`]/g;
+const has = (text, w) => new RegExp('\\b' + String(w).replace(APOS, '').replace(/[.*+?^${}()|[\]\\]/g, '.?') + '\\b').test(String(text).replace(APOS, ''));
 
 // before/after: basket line arrays. A quantity instruction ("… count to 5") counts as handled only if
 // a matching line now has that quantity, or the reply names the item/type AND the number; any other

@@ -104,5 +104,15 @@ console.log('descriptor words out of search text');
   t('Sean (Oct 1): an email hard wrap is one instruction', sp('Can you please remove the "thanks Rache" from the date and send back and\nupdated PDF?'), []);
   t('short list lines stay separate', sp('remove the modelo\nadd two coronas\nthanks so much!'), ['remove the modelo', 'add two coronas']);
 }
+console.log('apostrophes (Dec 7, DC on Slack: "6 Titos 750 ML" added, then "I haven\'t done this one yet: • 6 Titos 750 ML")');
+{
+  const ins = ['6 Titos 750 ML', '6 Mi Campo 750 ML', '+6 Aperol 1 L'];
+  const after = [{ name: "Tito's Handmade Vodka - 750 ML", qty: 6 }, { name: 'Mi Campo Blanco Tequila - 750 ML', qty: 6 }, { name: 'Aperol Aperitivo - 1 L', qty: 6 }];
+  const reply = "Here's your list:\n\n6x Tito's Handmade Vodka - 750 ML — $24.19 ea = $145.14\n6x Mi Campo Blanco Tequila - 750 ML — $27.49 ea = $164.94\n6x Aperol Aperitivo - 1 L — $36.84 ea = $221.04\n\nProduct total: $531.12";
+  eq('"Titos" is the added "Tito\'s" line: all done', unaddressed(ins, reply, [], after), []);
+  eq('curly apostrophe in the basket name too', unaddressed(['6 Titos 750 ML', '6 Mi Campo 750 ML'], 'Done', [], [{ name: 'Tito’s Handmade Vodka - 750 ML', qty: 6 }, after[1]]), []);
+  eq('typed "Tito\'s", basket "Titos": done', unaddressed(["6 Tito's 750 ML", '6 Mi Campo 750 ML'], 'Done', [], [{ name: 'Titos Handmade Vodka - 750 ML', qty: 6 }, after[1]]), []);
+  eq('a line NOT in the basket is still not done', unaddressed(ins, reply.replace(/^6x Tito.*\n/m, ''), [], after.slice(1)).includes('6 Titos 750 ML'), true);
+}
 console.log(failed ? '\ninstructions: ' + failed + ' FAILED' : '\ninstructions: all passed');
 process.exit(failed ? 1 : 0);
