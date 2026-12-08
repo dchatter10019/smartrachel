@@ -2359,10 +2359,11 @@ async function callRachel({ sessionKey, message, context, format, gbrainContext,
         missed = missed.filter(x => { const kw = KW(x).filter(w => !/^(remove|add|from|proposal|order|basket|bottles?|the)$/.test(w)); return !(kw.length && cd.some(d => kw.filter(w => d.includes(w)).length >= Math.min(2, kw.length) || kw.some(w => w.length >= 5 && d.includes(w) && namesCD.includes(w)))); });
         if (missed.length < before0) console.log('[instructions] ' + (before0 - missed.length) + ' line(s) were done in code this turn — not listed as not done');
       } }
-    if (missed.length) {
-      console.log('[instructions] UNADDRESSED by the reply — asked about, not dropped: ' + JSON.stringify(missed));
-      numbered += '\n\nI haven\'t done ' + (missed.length === 1 ? 'this one' : 'these') + ' yet:\n' + missed.map(x => '• ' + x).join('\n') + '\nWant me to go ahead' + (missed.length === 1 ? '' : ' with ' + (missed.length === 2 ? 'both' : 'all of them')) + '?';
-    } else console.log('[instructions] all ' + instrs.length + ' handled');
+    // Logged only — never shown to the customer (Dec 8, DC on Slack: "I haven't done this one yet: • POC: Kaitlyn Reno ...
+    // Want me to go ahead?" was "very confusing"; "it doesn't have to tell the user what it hasn't worked on"). The word-overlap
+    // test flagged contact lines, headcounts, budgets and headings as tasks for months. The line is in the log for review.
+    if (missed.length) console.log('[instructions] UNADDRESSED by the reply (logged only, not shown): ' + JSON.stringify(missed));
+    else console.log('[instructions] all ' + instrs.length + ' handled');
   }
   // A preference stated this turn is always acknowledged (staging Oct 3: told to, the LLM skipped it).
   if (prefsAddedNow && typeof numbered === 'string' && !/\bremember|\bnoted\b|\bgoing forward\b|\bfrom now on\b/i.test(numbered)) {

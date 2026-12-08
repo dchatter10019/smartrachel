@@ -393,3 +393,10 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   the change-verb word pattern is only the no-reading fallback; fees in the same message go on to the fee block.
   Scenario 238 (summary step); the "Ordering as" step checked by hand on staging (QA identities have no saved contact).
 
+## Dec 8 — "I haven't done this one yet" is no longer shown to customers
+- DC on Slack: an event brief's "*POC*: Kaitlyn Reno, (510) 409-1523 -kreno@..." came back under the budget question as
+  "I haven't done this one yet: • POC: ... Want me to go ahead?" — "very confusing"; "it doesn't have to tell the user what it
+  hasn't worked on". server.js callRachel: instructions.js unaddressed() (a word-overlap test that flagged contacts,
+  headcounts, budgets and headings for months) is now LOGGED ONLY: "[instructions] UNADDRESSED by the reply (logged only, not
+  shown)". The model is still told to handle every instruction. Scenario 239; 193 no longer accepts the note.
+

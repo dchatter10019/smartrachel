@@ -1,0 +1,17 @@
+name: slack-brief-no-not-done-note
+# Dec 8 (DC on Slack): an event brief ("*POC*: Kaitlyn Reno, (510) 409-1523 -kreno@... / *Address* / *Menu* / *Headcount* /
+# *Budget*: Flexible"), then "even and the event is for 2 hours" -> the reply ended "I haven't done this one yet: • POC:
+# Kaitlyn Reno ... Want me to go ahead?". DC: "very confusing" — "it doesn't have to tell the user what it hasn't worked on".
+# The unaddressed-lines check is now logged only, never shown.
+format: plain
+tags: [events, channel-parity]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "1190 Bordeaux Drive Sunnyvale, California 94089"
+  - send: "*POC*: Kaitlyn\tReno, (510) 409-1523 -qa-kreno@getbevvi.com\n*Address*: Google, 1190 Bordeaux Drive Sunnyvale, California 94089 (assuming we can cover, as basically San Jose)\n*Menu*: Beer &amp; Wine\n*Delivery Date:* 12/9\n*Event Time:* 4:30 PM (delivery as early as possible)\n*Headcount:* 20\n*Budget*: Flexible"
+    expect:
+      not_matches: "(?i)haven't (done|acted on)"
+  - send: "even and the event is for 2 hours"
+    expect:
+      not_matches: "(?i)haven't (done|acted on)|want me to go ahead\\?"
