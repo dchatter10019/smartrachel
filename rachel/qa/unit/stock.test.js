@@ -65,6 +65,15 @@ ok('offered as "with N in stock": known counts only', S.similar(titos, pool, 9, 
   // Enough / unknown: untouched.
   const fine = await S.enforce([{ name: titos.name, qty: 10, product_id: 'T', match: { kind: 'exact' } }, { name: 'X', qty: 99, product_id: 'none' }], { rowFor: l => byId[l.product_id], search });
   ok('enough or unknown stock: lines untouched', fine.lines.length === 2 && fine.lines[0].qty === 10 && fine.lines[1].qty === 99 && !fine.short.length);
+  // Dec 8, DC: "if the user wants to override the quantity but enough inventory is not available, allow the change" — the
+  // turn reader read the customer insisting (asks.over_stock) -> keepNamed: a named product keeps the whole count.
+  const kept = await S.enforce([{ label: "Tito's 750 ML", name: titos.name, qty: 50, price: 24.19, size: '750ML', product_id: 'T', match: { kind: 'exact' }, customer_qty: true }], { rowFor: l => byId[l.product_id], search, keepNamed: true });
+  ok('override: named product keeps the whole 50', kept.lines.length === 1 && kept.lines[0].qty === 50 && kept.lines[0].name === titos.name);
+  ok('override: reported as kept, nothing offered', kept.short.length === 1 && kept.short[0].kept === true && kept.short[0].similar.length === 0);
+  const kNote = S.noteFor(kept.short);
+  ok('override note: says what the store shows and that the 50 were kept', /only 41 in stock/.test(kNote) && /kept the 50/.test(kNote) && !/Reply with a number/.test(kNote));
+  const keptPick = await S.enforce([{ label: 'vodka', name: titos.name, qty: 50, price: 24.19, size: '750ML', product_id: 'T' }], { rowFor: l => byId[l.product_id], search, keepNamed: true });
+  ok('override: Rachel\'s own pick is still swapped / split (not the customer\'s product)', !(keptPick.lines.length === 1 && keptPick.lines[0].qty === 50 && keptPick.lines[0].name === titos.name));
   if (failed) { console.log(failed + ' failed'); process.exit(1); }
   console.log('all passed');
 })();

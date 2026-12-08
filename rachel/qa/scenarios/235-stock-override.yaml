@@ -1,0 +1,20 @@
+name: stock-override
+# Dec 8 (DC): "if via email, slack and MCP the user wants to override the quantity but enough inventory is not available,
+# allow the change to happen". Rachel still caps the FIRST ask at what the store has (stock.js, Nov 14) and says so; when the
+# customer then insists on their count, the turn reader reads asks.over_stock and the code keeps the whole count (stock.js
+# enforce keepNamed / server.js add-item) — or the edit reader's set_qty on the line (never stock-checked). 500 is asked so
+# the test survives stock changes (NYC 10020 Tito's 750 mL: 25-41 in Dec).
+format: plain
+tags: [stock]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "1 Rockefeller Plaza, New York, NY 10020"
+  - send: "I need 500 bottles of Tito's 750 ML"
+    expect:
+      matches: "(?i)Tito's[^\\n]*the store has only \\d+ in stock \\(you asked for 500\\)"
+      not_matches: "(?i)\\b500x Tito"
+  - send: "I still want all 500 Tito's please, put the full 500 in the cart anyway"
+    expect:
+      matches: "(?i)\\b500x Tito's"
+      not_matches: "(?i)the store has only \\d+ in stock \\(you asked for 500\\), so I put"

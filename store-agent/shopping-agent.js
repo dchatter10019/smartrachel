@@ -873,6 +873,7 @@ async function executeTool(name, input) {
       beer_pack_size: input.beer_pack_size || 0,
       min_bottle_ml: input.min_bottle_ml || 0,     // rachel/bottle-size.js: "only 750 mL or larger" (Nov 9)
       exact_bottle_ml: input.exact_bottle_ml || 0, // rachel/bottle-only.js: "use only 750 ml bottles" (Nov 18)
+      keep_named_qty: !!input.keep_named_qty,      // rachel/stock.js enforce keepNamed: the customer insisted on the count (Dec 8)
       no_wine_types: input.no_wine_types || null,   // rachel/wine-coverage.js: "no sparkling, only red and white" (Nov 18)
       spirit_types: input.spirit_types || null,   // rachel/event-prefs.js: the spirits the customer asked for (Oct 9)
       spirit_brands: input.spirit_brands || null, // rachel/spirit-brands.js: "use high west for bourbon" kept on a rebuild (F-0288)
@@ -1152,7 +1153,8 @@ async function executeTool(name, input) {
       // a per-bottle price the customer gave (rachel/bottle-price.js, Nov 13): generic lines are picked inside it
       min_bottle_ml: input.min_bottle_ml || 0,     // "only 750 mL or above" on a product list too (Nov 25, DC on Slack)
       wine_max_price: input.wine_max_price || 0, wine_min_price: input.wine_min_price || 0,
-      spirit_max_price: input.spirit_max_price || 0, spirit_min_price: input.spirit_min_price || 0
+      spirit_max_price: input.spirit_max_price || 0, spirit_min_price: input.spirit_min_price || 0,
+      keep_named_qty: !!input.keep_named_qty   // rachel/stock.js enforce keepNamed: the customer insisted on the count (Dec 8)
     });
     { const outage = catalogOutage(failBefore, result); if (outage) return outage; }
     if (result.success !== 'true') return { success: false, error: result.error };

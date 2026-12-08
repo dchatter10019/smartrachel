@@ -1824,6 +1824,16 @@ async function callRachel({ sessionKey, message, context, format, gbrainContext,
   // from the basket (list-reply.js). Not for email threads (their quote paths), an active event (guests: the LLM sizes it
   // with the event), a checkout / proposal in progress, or an order / proposal call.
   let scriptedToolCall = null;
+  // OVER STOCK (Dec 8, DC: "if the user wants to override the quantity but enough inventory is not available, allow the change"):
+  // the customer insists on their count after Rachel's in-stock note -> the turn reader's asks.over_stock (rule 11); rachel.js then
+  // sends keep_named_qty for THIS message and stock.js keeps the named product's whole count. Every channel's /chat (Slack,
+  // WhatsApp, email, the connector's rachel_chat) comes through here.
+  try {
+    const stK = getState(sessionKey);
+    const trK = await readTurn(sessionKey, message);
+    if (trK && trK.asks.over_stock) { stK.keepNamedQtyFor = message; console.log('[stock] the model read an over-stock override — a named product keeps the customer\'s count this turn'); }
+    else delete stK.keepNamedQtyFor;
+  } catch (e) { console.log('[stock] over-stock reading skipped: ' + e.message); }
   try {
     const stS = getState(sessionKey);
     let named = !onProposalGenerated && !alreadyConfirmed && !/^email-/.test(String(sessionKey || '')) && !(context && context.email_subject)
@@ -6861,7 +6871,26 @@ app.post('/chat', async (req, res) => {
           }
           // STOCK (stock.js, DC Nov 14: "i need 50 bottles of Titos - 750 ML"): the store has fewer than asked -> what it has goes
           // in the cart (none: nothing), the reply says so and offers similar products that cover the rest (a number adds one).
-          if (clsQty > 1 && pr.in_stock !== null && pr.in_stock !== undefined && Number(pr.in_stock) < clsQty) {
+          // OVER STOCK (Dec 8, DC): the customer insists on the count after the in-stock note (turn reader asks.over_stock) -> the
+          // whole count goes in, the reply says what the store shows. Never inferred from wording in code (rule 11).
+          const shortHere = clsQty > 1 && pr.in_stock !== null && pr.in_stock !== undefined && Number(pr.in_stock) < clsQty;
+          const trOS = shortHere ? await readTurn(sessionKey, message) : null;
+          if (shortHere && trOS && trOS.asks.over_stock) {
+            const have = Number(pr.in_stock);
+            const rrO = await applyBasketSubstitute(sessionKey, email, '', pr.name, price, size, { qty: clsQty, add: true });
+            if (!(rrO && rrO.success === false)) {
+              retirePendingFor(state, pr.name); state.pendingStock = null;
+              try { const it = JSON.parse(state.lastLineItems || '[]'); const row = it.find(x => nz(x.name) === nz(pr.name)); if (row) { row.qty = clsQty; row.quantity = clsQty; row.qty_confirmed = true; state.lastLineItems = JSON.stringify(it); } } catch (e) {}
+              saveFlowState();
+              console.log('[stock] OVERRIDE add-item ' + pr.name + ': asked ' + clsQty + ', the store shows ' + have + ' -> ' + clsQty + ' added (the model read the customer insisting)');
+              const rO = 'Done — ' + clsQty + 'x ' + pr.name + (size && nz(pr.name).indexOf(nz(size)) < 0 ? ' — ' + size : '') + ' in your cart, as you asked. Heads-up: the store shows only ' + have + ' in stock right now.' + basketAfterChange(state)
+                + '\n\nWould you like to see the estimated full price, place the order, generate a PDF proposal, or make any changes?';
+              recordTurn(sessionKey, message, rO, false);
+              return res.json({ text: rO, response: rO });
+            }
+            console.log('[stock] OVERRIDE add-item ' + pr.name + ': the add failed — falling back to what the store has');
+          }
+          if (shortHere) {
             const have = Number(pr.in_stock), need = clsQty - have;
             const sim = stockQ && nz(stockQ.product) === nz(pr.name) ? (stockQ.similar || []) : [];
             let added = false;

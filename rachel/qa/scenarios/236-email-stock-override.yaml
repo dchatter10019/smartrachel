@@ -1,0 +1,14 @@
+name: email-stock-override
+# Dec 8 (DC): the stock override on EMAIL (rule 8) — a counted list over stock is capped with the in-stock note, then the
+# customer's reply insists on the count and the basket keeps it (turn reader asks.over_stock / the edit reader's set_qty).
+fresh: true
+tags: [email, stock]
+format: plain
+context: {email_subject: "Drinks for Friday", user_name: "QA Tester"}
+turns:
+  - send: "Hi Rachel, I am over 21. Please deliver to 1 Rockefeller Plaza, New York, NY 10020.\r\n\r\n500 bottles Tito's Handmade Vodka 750 ML\r\n6 bottles Kim Crawford Sauvignon Blanc 750 ML\r\n\r\nThanks!"
+    expect:
+      matches: "(?i)Tito's[^\\n]*(?:the store has only \\d+ in stock|only \\d+)"
+  - send: "Thanks. Please keep all 500 Tito's even though the store shows fewer, we'll take the full 500."
+    expect:
+      matches: "(?i)\\b500\\s*x\\s*Tito's"

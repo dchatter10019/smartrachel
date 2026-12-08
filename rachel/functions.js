@@ -2445,7 +2445,7 @@ async function buildPackage(iv) {
   // store has + similar products offered for the rest (stock_note); Rachel's own picks are replaced / split.
   var stockShort=[], stockSwaps=[];
   try {
-    var stE=await STOCK.enforce(lineItems,{ rowFor:function(li){ return rowById[li.product_id]||null; }, search:function(t){ return rawSearch(t); } });
+    var stE=await STOCK.enforce(lineItems,{ rowFor:function(li){ return rowById[li.product_id]||null; }, search:function(t){ return rawSearch(t); }, keepNamed:!!iv.keep_named_qty });
     stockShort=stE.short; stockSwaps=stE.swaps;
     if (stockShort.length||stockSwaps.length) { lineItems.length=0; Array.prototype.push.apply(lineItems, stE.lines); }
   } catch(eS) { console.log('[stock] check failed — lines kept as built: '+eS.message); }

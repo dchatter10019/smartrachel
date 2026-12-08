@@ -20,6 +20,17 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   quantity and replies in code. The model gets stock_limits (never the note). Connector: build results carry stock_note,
   presentation says show it word for word; formatProduct carries in_stock. [stock] logs every decision. Scenario 141,
   qa/unit/stock.test.js.
+- STOCK OVERRIDE (DC, Dec 8: "if the user wants to override the quantity but enough inventory is not available, allow the
+  change to happen"): the FIRST ask is still capped as above; when the customer then insists on their count ("I still want
+  all 500", "add 500 anyway", the list re-sent "with the full counts"), the turn reader reads asks.over_stock (rule 11) and
+  the code keeps the whole count. Three paths: a "make it 500" on the line is the edit reader's set_qty (never stock-checked);
+  the add-item route adds the whole count with "Heads-up: the store shows only N in stock right now" (server.js, [stock]
+  OVERRIDE add-item); a list / package build gets keep_named_qty for THAT message (server.js callRachel sets
+  state.keepNamedQtyFor -> rachel.js -> shopping-agent -> buildPackage -> stock.js enforce keepNamed: a product the customer
+  named keeps the count, note "the store shows only N in stock right now — I kept the 500 you asked for"; Rachel's own picks
+  are still swapped / split). Every channel's /chat (Slack, WhatsApp, email, the connector's rachel_chat). Stock 0 is still
+  never shown or added (the product is not found). Voiceflow's direct build tools are unchanged (no input for it). Scenarios
+  235 (chat), 236 (email), qa/unit/stock.test.js "override".
 - Search: api-client.getbevvi.com with client=bevvibot and zipcode=; the location= variant returns nothing.
   Every live caller goes through rachel/catalog-api.js (Rachel buildPackage, coverage, shopping-agent searchProducts,
   catalog-sweep, ops/catalog-search.py). CATALOG_API=getproducts switches to dev-api-lb4.getbevvi.com/.../getProducts

@@ -118,7 +118,11 @@ const FLAV = /\b(coconut|vanilla|citrus|citron|mandrin|mandarin|peach|mango|pine
 const flavours = n => (String(n || '').toLowerCase().match(new RegExp(FLAV.source, 'gi')) || []).filter(w => !/^(flavou?red|botanical|spiced)$/.test(w));
 const asLine = (line, r, qty) => Object.assign({}, line, { name: r.name, price: Number(r.price) || 0, size: r.sizeStr || r.size || line.size, url: r.url || '', product_id: r.product_id || '', upc: r.upc || '', establishmentId: r.establishmentId || line.establishmentId || '', qty, quantity: undefined });
 
-async function enforce(lines, { rowFor, search }) {
+// keepNamed (Dec 8, DC: "if the user wants to override the quantity but enough inventory is not available, allow the change"):
+// the turn reader read the customer insisting on their count after Rachel's in-stock note (asks.over_stock) -> a product the
+// customer named keeps the WHOLE count, reported in `short` as kept (the note says what the store shows). Rachel's picks are
+// unchanged (swapped / split as before).
+async function enforce(lines, { rowFor, search, keepNamed }) {
   const out = [], short = [], swaps = [];
   for (const li of lines || []) {
     const row = rowFor(li), have = inv(row), qty = Number(li.qty) || 1;
@@ -135,6 +139,12 @@ async function enforce(lines, { rowFor, search }) {
     const ownBrand = !!(li.customer_qty && keyW.length && keyW.every(w => pickTxt.indexOf(nz(w)) >= 0));
     const named = !!(li.customer_qty && keyW.length && ((li.match && li.match.kind === 'exact') || ownBrand));
     if (named && !(li.match && li.match.kind === 'exact')) console.log('[stock] ' + li.name + ': the customer\'s own brand (' + keyW.join(' ') + ') — kept, never split into other brands');
+    if (named && keepNamed) {
+      console.log('[stock] OVERRIDE (named): ' + li.name + ' — asked ' + qty + ', the store shows ' + have + ' -> ' + qty + ' kept (the customer insisted on the count)');
+      out.push(Object.assign({}, li, { stock_short: { asked: qty, available: have, kept: true } }));
+      short.push({ label: li.label || li.name, name: li.name, size: li.size || '', asked: qty, available: have, need: 0, category: li.category || '', similar: [], kept: true });
+      continue;
+    }
     if (named) {
       // The customer's own product: what the store has, and similar products for the rest.
       const need = qty - have;
@@ -237,6 +247,7 @@ function noteFor(short, opts) {
   const search = !!(opts && opts.search);
   return short.map(s => {
     const what = s.name + (s.size && nz(s.name).indexOf(nz(s.size)) < 0 ? ' ' + s.size : '');
+    if (s.kept) return what + ': the store shows only ' + s.available + ' in stock right now — I kept the ' + s.asked + ' you asked for.';
     if (s.pick) return s.available > 0
       ? 'Heads-up: the store has only ' + s.available + ' of the ' + s.asked + ' needed for ' + (s.label || what) + ' in stock right now (' + what + ' and similar), so the package has ' + s.available + '.'
       : 'Heads-up: ' + (s.label || what) + ' — nothing that fits is in stock at this store right now, so it isn\'t in the package.';

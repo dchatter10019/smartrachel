@@ -194,6 +194,10 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           console.log('[proposal] options injected into generate_proposal:', JSON.stringify(eventParams.proposalOpts));
         }
         const saInput = Object.assign({}, toolInput, { channel: (sessionState && sessionState.basketChannel) || channelFormat || toolInput.channel || 'slack' });   // an email thread's own basket key (gbrain.js basketKey)
+        // The customer insisted on their count after an in-stock note (turn reader asks.over_stock, set by server.js callRachel for
+        // THIS message): a product they named keeps the whole count (stock.js enforce keepNamed; Dec 8, DC). Never the model's call.
+        if (sessionState && sessionState.keepNamedQtyFor && sessionState.keepNamedQtyFor === customerMessage) { saInput.keep_named_qty = true; console.log('[stock] keep_named_qty sent — the customer insisted on the count (turn reader)'); }
+        else delete saInput.keep_named_qty;
         // The customer's WHOLE message is a product alias ("vueve", "dom p"): the model's search for that same text searches
         // the alias's product instead (search-normalize.js aliasTerm; never part of a longer request). Nov 20.
         if (require('./search-normalize.js').aliasFor(customerMessage)) {
@@ -1060,7 +1064,7 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           if (stNote) {
             delete result.stock_note; delete result.stock_short;
             if (Array.isArray(result.results)) result.results.forEach(r => { if (r) { delete r.stock_note; delete r.stock; } });
-            result.stock_limits = 'Some quantities are limited by what the store has in stock. A note under your reply (added in code) says what the store has and lists similar products with a number to pick — do not repeat it, do not list alternatives yourself and do not claim more than the line items show.';
+            result.stock_limits = shorts.length && shorts.every(x => x.kept) ? 'The customer kept the count they asked for although the store shows fewer in stock — the line items have their full count. A note under your reply (added in code) says what the store shows — do not repeat it and do not lower any count.' : 'Some quantities are limited by what the store has in stock. A note under your reply (added in code) says what the store has and lists similar products with a number to pick — do not repeat it, do not list alternatives yourself and do not claim more than the line items show.';
           }
         } catch (e) { console.log('[stock] note not built: ' + e.message); }
         // The builder's own upgrade log ("Ruffino -> Château Gloria") is how the package was made, not news for the customer

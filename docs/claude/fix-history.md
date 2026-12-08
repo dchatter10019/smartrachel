@@ -347,3 +347,16 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   list is the logged fallback. Reader prompt: at "what would you like to call this basket?" the reply is the name (save,
   never load).
 - Address: "no, use 11 Broadway ..." was stored with "no, " — the geocode text is the reader's facts.address (d5db6e8).
+
+## Dec 7 — "I haven't done this one yet" for a line that was added (apostrophe)
+- DC on Slack: "6 Titos 750 ML / 6 Mi Campo 750 ML / +6 Aperol 1 L" -> all 3 lines in the basket, then "I haven't done this
+  one yet: • 6 Titos 750 ML  Want me to go ahead?". instructions.js has() matched the keyword "titos" as \btitos\b against
+  "tito's handmade vodka" — the apostrophe broke it. has() now drops apostrophes (' ’ ‘ `) on both sides (punctuation only,
+  no wording read). Unit: qa/unit/instructions.test.js "apostrophes". One function for every channel (/chat and the email
+  quote-edit path, server.js:2328 and :5297).
+
+## Dec 8 — customer insists on a count the store doesn't have: allowed
+- DC: "if via email, slack and MCP the user wants to override the quantity but enough inventory is not available, allow the
+  change to happen". DC chose: cap first (unchanged), allow on insist. Turn reader asks.over_stock; add-item adds the whole
+  count; list / package builds keep a named product's count (stock.js enforce keepNamed). Detail: catalog-search.md STOCK
+  OVERRIDE. Staging: "add 500 Tito's anyway" after "only 23" -> 500 in the cart; a fresh "add 500 Tito's" still capped at 23.
