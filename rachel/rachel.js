@@ -378,9 +378,15 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           const qs = Array.isArray(saInput.queries) ? saInput.queries : [];
           const GENERIC_Q = /^\s*(?:(?:a|an|some|nice|good)\s+)*(?:(?:red|white|ros[eé]|sparkling|dry|sweet)\s+)?(?:wine|wines|beer|beers|spirits?|liquor|vodka|gin|rum|tequila|whiske?y|bourbon|scotch|seltzer|hard seltzer|champagne|prosecco|lager|ipa)\s*$/i;
           const specific = qs.length > 1 || qs.some(q => q && q.name && !GENERIC_Q.test(String(q.name)));
+          // A price limit on the search (the model's max_price / min_price) keeps it a product_query: the recommendation
+          // path searched bare "wine" from the customer's history price tier and dropped both the limit and the colour.
+          // Dec 9 (DC on Slack, 32246): "need white wines less than $15" -> recommendation -> 8 reds / port / plum wine
+          // at $13-$95, "couldn't find"; "search again" (product_query, $15 cap) listed 20+ whites at $7-$15.
+          const priced = qs.some(q => q && (parseFloat(q.max_price) > 0 || parseFloat(q.min_price) > 0)) || parseFloat(saInput.max_price) > 0 || parseFloat(saInput.min_price) > 0;
           if ((clsRec || wantsRec) && specific) console.log('[ShoppingAgent] RECOMMENDATION ROUTING skipped — specific product_query kept (' + qs.map(q => q && q.name).join(', ') + ')');
           if ((clsRec || wantsRec) && !specific && saInput._cheaperThan) console.log('[ShoppingAgent] RECOMMENDATION ROUTING skipped — a cheaper search under the basket line ' + saInput._cheaperThan);
-          if ((clsRec || wantsRec) && !specific && !saInput._cheaperThan) {
+          if ((clsRec || wantsRec) && !specific && !saInput._cheaperThan && priced) console.log('[ShoppingAgent] RECOMMENDATION ROUTING skipped — the search carries a price limit (' + qs.map(q => q && (q.name + ' $' + (q.min_price || saInput.min_price || 0) + '-' + (q.max_price || saInput.max_price || ''))).join(', ') + ')');
+          if ((clsRec || wantsRec) && !specific && !saInput._cheaperThan && !priced) {
             const q = qs[0] || {};
             const rCat = q.category ? null : await MF.factsOf(customerMessage);   // the kind asked for: the model's drink_types (rule 11)
             const dCat = rCat ? (rCat.drink_types || []) : null;

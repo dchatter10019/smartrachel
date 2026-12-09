@@ -1,0 +1,17 @@
+name: white-wine-under-price
+# Dec 9 (DC on Slack, 32246): "need white wines less than $15" was classified a recommendation, so rachel.js rerouted the
+# product_query ("white wine", max_price 15) to the recommendation path. That searched bare "wine", flagged every row as
+# the customer's history (skipping the price range) and returned plum wine, sangria, reds, port and a $95 Gaja; the
+# reviewer blocked it and Rachel said she couldn't find any. "search again" (product_query) listed 20+ whites at $7-$15.
+# Fix: a search carrying a price limit stays a product_query; a "white wine" recommendation searches "white wine" and
+# keeps the price range. Same /chat path for Slack, WhatsApp, email and the connector's rachel_chat.
+tags: [ux]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "4800 E Deer Lake Dr, Jacksonville, FL 32246"
+  - send: "need white wines less than $15"
+    expect:
+      matches: "(?i)(chardonnay|sauvignon blanc|pinot grigio|riesling|pinot gris)"
+      not_matches: "(?i)couldn'?t find|no white wines?|don'?t have any white|merlot|tawny port|ruby port|sangria|plum wine|red blend"
+      log_not_contains: ["RECOMMENDATION ROUTING: product_query -> recommendation"]

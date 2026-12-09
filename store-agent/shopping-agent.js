@@ -1446,9 +1446,16 @@ async function executeTool(name, input) {
     let recType = '';
     try { recType = require(RACHEL_DIR + '/spirit-type.js').spiritType(String(input.occasion || '') + ' ' + String(input.query || '') + ' ' + (/^(?:spirits?|liquor)$/i.test(String(input.category || '')) ? '' : String(input.category || ''))) || ''; } catch (e) {}
     if (recType) console.log('[recommendation] spirit type "' + recType + '" is the search word');
+    // A wine colour in the ask ("white wine") is the search word, not bare "wine" — and the category search is NOT the
+    // customer's history, so it keeps the price range (Dec 9, DC on Slack, 32246: "white wine" searched "wine", every row
+    // was flagged as history and skipped the range: plum wine, sangria, reds, port and a $95 Gaja for a white wine ask).
+    const histTerms = searchTerms.length;
+    const occL = String(input.occasion || '').toLowerCase();
+    const wineKind = /^\s*(?:white|red|ros[eé])\s+wines?\s*$/.test(occL) ? occL.trim().replace(/wines$/, 'wine') : '';
     if (searchTerms.length === 0) {
       if (input.occasion && input.occasion.toLowerCase().includes('steak')) searchTerms.push('Cabernet Sauvignon', 'Malbec', 'Merlot');
-      else searchTerms.push(recType || input.category || 'wine');
+      else searchTerms.push(recType || wineKind || input.category || 'wine');
+      if (wineKind) console.log('[recommendation] wine kind "' + wineKind + '" is the search word');
     }
 
     let allRaw = [];
@@ -1459,18 +1466,27 @@ async function executeTool(name, input) {
       // stored as past-order names that don't hit Bevvi's exact search -> 0 results ->
       // Rachel narrated names from memory with no prices and nothing orderable.
       const results = await searchWithFallbacks(loc.kitchen, loc.client, searchTerms[si], 10);
-      results.forEach(function(p) { if (!seen[p.name]) { seen[p.name] = true; p._fromHistory = true; allRaw.push(p); } });
+      results.forEach(function(p) { if (!seen[p.name]) { seen[p.name] = true; if (si < histTerms) p._fromHistory = true; allRaw.push(p); } });
     }
     // The customer's own history picks bypass the price floor — they've bought them
     // repeatedly, so they're always shown. The inferred range is a guide for NEW
     // suggestions, not a filter on proven favorites.
+    // A wine kind asked for ("white wine"): only still wines of that kind from the category search (drink-type.js, the same
+    // check product_query uses) — Dec 9 staging: a "white wine" search also returned a sherry and a Cook's Brut.
+    if (wineKind && allRaw.length) {
+      try {
+        const DTr = require(RACHEL_DIR + '/drink-type.js'), kindR = DTr.typeOf({ name: wineKind });
+        const same = allRaw.filter(function(p) { return p._fromHistory || DTr.typeOf(p) === kindR; });
+        if (same.length && same.length < allRaw.length) { console.log('[recommendation] ' + JSON.stringify(wineKind) + ' — left out ' + (allRaw.length - same.length) + ' of another kind: ' + allRaw.filter(function(p) { return same.indexOf(p) < 0; }).slice(0, 5).map(function(p) { return p.name + ' (' + (DTr.typeOf(p) || '?') + ')'; }).join(' | ')); allRaw = same; }
+      } catch (e) { console.log('[recommendation] wine kind check error: ' + e.message); }
+    }
     let filtered = allRaw
       .filter(function(p) { const price = p.salePrice || p.price || 0; return price > 0 && (p._fromHistory || (price >= priceRange.min && price <= priceRange.max)); })
       .slice(0, 8).map(formatProduct);
 
     // If too few results from preferred brands, supplement with category search
     if (filtered.length < 4) {
-      const fallbackTerm = recType || input.category || 'wine';
+      const fallbackTerm = recType || wineKind || input.category || 'wine';
       const fallbackRaw = await searchProducts(loc.kitchen, loc.client, fallbackTerm, 20, priceRange.min, priceRange.max);
       const existingNames = new Set(filtered.map(function(p) { return p.name; }));
       // supplement sparkling exclusion: the history filter drops Champagne for a "white
@@ -1485,6 +1501,7 @@ async function executeTool(name, input) {
           if (!(price >= priceRange.min && price <= priceRange.max && price > 0 && !existingNames.has(p.name))) return false;
           if (/wine|white|red/.test(catL) && !wantSparklingS && isSparklingP(p)) return false;
           if (wantSparklingS && !isSparklingP(p)) return false;
+          if (wineKind) { try { const DTs = require(RACHEL_DIR + '/drink-type.js'); if (DTs.typeOf(p) !== DTs.typeOf({ name: wineKind })) return false; } catch (e) {} }
           return true;
         })
         .slice(0, 8 - filtered.length)

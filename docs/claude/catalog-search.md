@@ -177,3 +177,13 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   of `to` returns NOT swapped ("[swap] REFUSED backwards swap", email-goody-changes: Tito's already in the basket became Ketel One).
 - QA scenarios that depended on live stock (146, 228, 229) now ask for counts on the shelf / accept the live shortfall; 180 uses
   Josh Cellars Chardonnay (10019 no longer carries Rombauer Chardonnay) and asserts the outcome, not the abbreviation layer.
+
+## Priced kind asks stay a search; wine-kind recommendations (Dec 9)
+DC on Slack (32246): "need white wines less than $15" was classified `recommend`, so rachel.js RECOMMENDATION ROUTING turned
+the product_query ("white wine", max_price 15) into a recommendation. That path searched bare "wine", flagged every row as
+the customer's history (skipping the price range) and returned plum wine / sangria / reds / port / a $95 Gaja; the reviewer
+blocked it and Rachel said she couldn't find any. "search again" (a product_query) listed 20+ whites at $7-$15.
+Fix: a product_query carrying a price limit (query or top-level min/max_price) is never rerouted ("RECOMMENDATION ROUTING
+skipped — the search carries a price limit"). In the recommendation path a "white/red/rosé wine" occasion is the search word,
+only history terms bypass the price range, and results are kept to that wine kind via drink-type.js (same check product_query
+uses; "[recommendation] "white wine" — left out N of another kind"). Scenario 240-white-wine-under-price.
