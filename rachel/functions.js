@@ -1597,7 +1597,7 @@ async function buildPackage(iv) {
       // A generic line with a budget target ("white wine" x3 on a $500 list) is a KIND, already type-checked above: the
       // retry searched the bare word "white" and took La Scolca Gavi "White Label" ($21.99) over a $63 / $77 target because
       // its name has the word — so a $500 and a $600 build came back identical (Dec 9, DC on Slack, 10010).
-      var genTargeted = tgtP && !altRef0 && GENERIC_LINE.test(String(np.name||''));
+      var genTargeted = !!(tgtP && !altRef0);   // tgtP here is the budget or mid-price target of a generic line (set above); no new wording read
       if (genTargeted && PM.verdict(reqForFit,best).kind!=='exact') console.log('[buildPackage] better-fit retry skipped for '+JSON.stringify(np.name)+' — a generic line keeps its $'+tgtP.toFixed(2)+' price target ('+best.name+' $'+best.price+')');
       if (PM.verdict(reqForFit,best).kind!=='exact' && !altRef0 && !np._miCampo && !genTargeted) {
         var sk=PM.searchKey(reqForFit);

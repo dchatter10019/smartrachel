@@ -400,6 +400,18 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
             delete saInput.queries;
           }
         }
+        // The wine KIND for a recommendation comes from the model's reading of the message (fact reader: drink_types +
+        // no_wine_types — "white wines" leaves out red / rose / sparkling), never from wording (rule 11). The shopping-agent
+        // searches that kind and keeps only it (Dec 9, DC on Slack: a "white wine" recommendation came back reds and port).
+        if (saInput.intent === 'recommendation' && !saInput.wine_kind) {
+          const fW = await MF.factsOf(customerMessage).catch(() => null);
+          const outW = (fW && fW.no_wine_types) || [];
+          if (fW && outW.length && (!(fW.drink_types || []).length || fW.drink_types.includes('wine'))) {   // wine kinds left out = a wine ask
+            const leftW = ['red', 'white', 'rose'].filter(k => !outW.includes(k));
+            if (leftW.length === 1) { saInput.wine_kind = leftW[0]; console.log('[recommendation] wine kind ' + leftW[0] + ' — the model left out ' + outW.join(', ')); }
+            else console.log('[recommendation] no single wine kind — the model left out ' + outW.join(', '));
+          }
+        }
         // Beer STYLES the customer named ("lagers/pilsners, IPAs, wheat beers or Kölsches, and a stout or porter"): a beer
         // recommendation with no occasion/query gets the customer's words, so the shopping-agent searches each style; a
         // product_query of only beer-style phrases becomes that recommendation (Nov 27 nightly, slack-bellevue: the model sent

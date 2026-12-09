@@ -2884,11 +2884,17 @@ app.post('/chat', async (req, res) => {
     }
   } catch (e) {}
   try {
-    let bp = require('./bottle-price.js').read(message, { context: String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || '') });
-    if (!/^__/.test(String(message || '')) && /\$\s?\d|\b(?:bucks|dollars|usd)\b/i.test(String(message || ''))) {
-      const lfB = FR.bottleShape(((await FR.factsFor(message, { qa: isQA })) || {}).bottle_price, message);
-      if (!bp && lfB) { bp = lfB; FR.gap('bottle_price', 'missed', null, lfB, frCtx); }
-      else if (bp && lfB && (bp.max !== lfB.max || bp.category !== lfB.category)) { FR.gap('bottle_price', 'disagree', { category: bp.category, max: bp.max }, { category: lfB.category, max: lfB.max }, frCtx); console.log('[fact-reader] bottle_price: the model\'s reading is used (Nov 25: the model reads, the code acts)'); bp = lfB; }
+    // The MODEL reads the per-bottle price (fact reader, already running for this message); the pattern only when the model
+    // gives no reading, logged (rule 11). Dec 9 (DC on Slack): the pattern ran first and the model was asked only to settle a
+    // different max — "should not be below $50" (a FLOOR) reached the swaps as a $50 cap.
+    let bp = null;
+    if (!/^__/.test(String(message || ''))) {
+      const fB = await FR.factsFor(message, { qa: isQA }).catch(() => null);
+      if (fB) bp = FR.bottleShape(fB.bottle_price, message) || null;
+      else {
+        bp = require('./bottle-price.js').read(message, { context: String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || '') });
+        if (bp) console.log('[bottle-price] no model reading — the pattern\'s limit used (logged fallback): ' + JSON.stringify({ min: bp.min || 0, max: bp.max }));
+      }
     }
     if (bp && !/^__/.test(String(message || ''))) {
       const stBP = getState(sessionKey);

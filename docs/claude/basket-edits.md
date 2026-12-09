@@ -234,3 +234,7 @@ price-swap.js: a max >= 99999 is no max; lines under a min are out of the limit 
 at or above it; limitText() words the reply ("$50.00 or more"). functions.js: a line kept because nothing of its kind is
 inside the per-bottle caps is a not-exact line with the note "nothing at $50+ a bottle here" (list-reply shows it).
 Unit: qa/unit/price-swap.test.js (floor). Scenario 242-bottle-price-floor-not-cap.
+Follow-up (Dec 9, DC: "I had told you to ensure regex is not used anywhere"): the per-bottle price is now read by the MODEL
+first (server.js, fact reader bottle_price via FR.bottleShape); bottle-price.js's pattern runs only when the model gives no
+reading, logged "[bottle-price] no model reading — the pattern's limit used". The generic-line retry skip (functions.js
+genTargeted) uses the line's budget target, not a GENERIC_LINE wording test.

@@ -1452,8 +1452,10 @@ async function executeTool(name, input) {
     // customer's history, so it keeps the price range (Dec 9, DC on Slack, 32246: "white wine" searched "wine", every row
     // was flagged as history and skipped the range: plum wine, sangria, reds, port and a $95 Gaja for a white wine ask).
     const histTerms = searchTerms.length;
-    const occL = String(input.occasion || '').toLowerCase();
-    const wineKind = /^\s*(?:white|red|ros[eé])\s+wines?\s*$/.test(occL) ? occL.trim().replace(/wines$/, 'wine') : '';
+    // The wine kind is the MODEL's reading, passed by rachel.js as input.wine_kind (the fact reader's no_wine_types: "white
+    // wines" leaves out red / rose / sparkling -> white). Never read from the occasion's wording (rule 11; DC, Dec 9).
+    const kindIn = ['red', 'white', 'rose'].includes(input.wine_kind) ? input.wine_kind : '';
+    const wineKind = kindIn ? require(RACHEL_DIR + '/drink-type.js').searchTerm(kindIn) : '';
     if (searchTerms.length === 0) {
       if (input.occasion && input.occasion.toLowerCase().includes('steak')) searchTerms.push('Cabernet Sauvignon', 'Malbec', 'Merlot');
       else searchTerms.push(recType || wineKind || input.category || 'wine');
@@ -1477,7 +1479,7 @@ async function executeTool(name, input) {
     // check product_query uses) — Dec 9 staging: a "white wine" search also returned a sherry and a Cook's Brut.
     if (wineKind && allRaw.length) {
       try {
-        const DTr = require(RACHEL_DIR + '/drink-type.js'), kindR = DTr.typeOf({ name: wineKind });
+        const DTr = require(RACHEL_DIR + '/drink-type.js'), kindR = kindIn;
         const same = allRaw.filter(function(p) { return p._fromHistory || DTr.typeOf(p) === kindR; });
         if (same.length && same.length < allRaw.length) { console.log('[recommendation] ' + JSON.stringify(wineKind) + ' — left out ' + (allRaw.length - same.length) + ' of another kind: ' + allRaw.filter(function(p) { return same.indexOf(p) < 0; }).slice(0, 5).map(function(p) { return p.name + ' (' + (DTr.typeOf(p) || '?') + ')'; }).join(' | ')); allRaw = same; }
       } catch (e) { console.log('[recommendation] wine kind check error: ' + e.message); }
@@ -1503,7 +1505,7 @@ async function executeTool(name, input) {
           if (!(price >= priceRange.min && price <= priceRange.max && price > 0 && !existingNames.has(p.name))) return false;
           if (/wine|white|red/.test(catL) && !wantSparklingS && isSparklingP(p)) return false;
           if (wantSparklingS && !isSparklingP(p)) return false;
-          if (wineKind) { try { const DTs = require(RACHEL_DIR + '/drink-type.js'); if (DTs.typeOf(p) !== DTs.typeOf({ name: wineKind })) return false; } catch (e) {} }
+          if (wineKind) { try { const DTs = require(RACHEL_DIR + '/drink-type.js'); if (DTs.typeOf(p) !== kindIn) return false; } catch (e) {} }
           return true;
         })
         .slice(0, 8 - filtered.length)

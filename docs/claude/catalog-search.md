@@ -184,6 +184,7 @@ the product_query ("white wine", max_price 15) into a recommendation. That path 
 the customer's history (skipping the price range) and returned plum wine / sangria / reds / port / a $95 Gaja; the reviewer
 blocked it and Rachel said she couldn't find any. "search again" (a product_query) listed 20+ whites at $7-$15.
 Fix: a product_query carrying a price limit (query or top-level min/max_price) is never rerouted ("RECOMMENDATION ROUTING
-skipped — the search carries a price limit"). In the recommendation path a "white/red/rosé wine" occasion is the search word,
+skipped — the search carries a price limit"). In the recommendation path the wine kind is the MODEL's reading (rachel.js sets input.wine_kind from the fact reader's
+no_wine_types: one of red / white / rose left = that kind; never the occasion's wording, DC Dec 9) and is the search word,
 only history terms bypass the price range, and results are kept to that wine kind via drink-type.js (same check product_query
 uses; "[recommendation] "white wine" — left out N of another kind"). Scenario 240-white-wine-under-price.
