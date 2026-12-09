@@ -24,9 +24,19 @@ function inCategory(it, bp) {
   return (!!t && !t.startsWith('spirit:')) || (/wine|champagne|sparkling/.test(cat) && !t.startsWith('spirit:'));
 }
 
+// A limit with no real ceiling ("not below $50" reads max 999999) has no max.
+const hasMax = bp => !!bp && bp.max > 0 && bp.max < 99999;
+const hasMin = bp => !!bp && bp.min > 0;
+// Lines outside the limit: above the max, or below the min (Dec 9, DC on Slack: "the average price of the bottle should not be
+// below $50" was read as a $50 MAX by the patterns and Caymus / Phelps / Far Niente were swapped DOWN to $38-$49 bottles).
 function overLimit(items, bp) {
-  if (!bp || !(bp.max > 0)) return [];
-  return (items || []).map((it, i) => (inCategory(it, bp) && priceOf(it) > bp.max + 0.005 ? i : -1)).filter(i => i >= 0);
+  if (!hasMax(bp) && !hasMin(bp)) return [];
+  return (items || []).map((it, i) => (inCategory(it, bp) && ((hasMax(bp) && priceOf(it) > bp.max + 0.005) || (hasMin(bp) && priceOf(it) < bp.min - 0.005)) ? i : -1)).filter(i => i >= 0);
+}
+// "up to $15", "$50 or more", "$30-$50"
+function limitText(bp) {
+  if (hasMin(bp) && hasMax(bp)) return money(bp.min) + '-' + money(bp.max);
+  return hasMin(bp) ? money(bp.min) + ' or more' : money(bp.max) + ' or less';
 }
 
 // What the line was asked as ("Pinot Noir", "Sauvignon Blanc") when the label is a generic request; else the wine's grape /
@@ -42,7 +52,7 @@ function pick(rows, line, bp) {
   const q = fold(queryFor(line)).split(/\s+/).filter(w => w.length > 2 && !/^(wine|wines|the|and)$/.test(w));
   const ok = (rows || []).filter(r => {
     const p = priceOf(r);
-    if (!(p > 0) || p > bp.max + 0.005 || (bp.min && p < bp.min - 0.005)) return false;
+    if (!(p > 0) || (hasMax(bp) && p > bp.max + 0.005) || (hasMin(bp) && p < bp.min - 0.005)) return false;
     if ((r.product_id && r.product_id === line.product_id) || fold(r.name) === fold(line.name)) return false;
     if (type && DT.typeOf(r) !== type) return false;
     if (DT.isNA(r) !== na) return false;
@@ -50,7 +60,10 @@ function pick(rows, line, bp) {
     const n = fold(r.name);
     return !q.length || q.every(w => n.includes(w));
   });
-  ok.sort((a, b) => priceOf(b) - priceOf(a));
+  // Over the max: the dearest bottle within it (closest to what the customer allowed). Under the min: the cheapest at or
+  // above it (the least step up), never a $400 Insignia for "not below $50".
+  if (hasMin(bp) && priceOf(line) < bp.min - 0.005) ok.sort((a, b) => priceOf(a) - priceOf(b));
+  else ok.sort((a, b) => priceOf(b) - priceOf(a));
   return ok[0] || null;
 }
 
@@ -73,10 +86,10 @@ function basketText(items) {
 function describe(swaps, kept, bp) {
   const what = bp.category === 'spirits' ? 'spirit' : 'wine';
   const out = [];
-  if (swaps.length) out.push('Done — every ' + what + ' is now ' + money(bp.max) + ' a bottle or less. Swapped:\n'
+  if (swaps.length) out.push('Done — every ' + what + ' is now ' + limitText(bp) + ' a bottle' + (kept.length ? ' where the store has one' : '') + '. Swapped:\n'
     + swaps.map(s => '• ' + s.from.name + ' (' + money(priceOf(s.from)) + ') → ' + s.qty + 'x ' + s.to.name + ' (' + money(priceOf(s.to)) + ')').join('\n'));
-  if (kept.length) out.push((swaps.length ? 'Kept' : 'This store has nothing at ' + money(bp.max) + ' or less for these, so I kept them') + ':\n'
-    + kept.map(k => '• ' + k.name + ' (' + money(priceOf(k)) + ')' + (swaps.length ? ' — nothing of that kind at ' + money(bp.max) + ' or less here' : '')).join('\n'));
+  if (kept.length) out.push((swaps.length ? 'Kept' : 'This store has nothing at ' + limitText(bp) + ' for these, so I kept them') + ':\n'
+    + kept.map(k => '• ' + k.name + ' (' + money(priceOf(k)) + ')' + (swaps.length ? ' — nothing of that kind at ' + limitText(bp) + ' here' : '')).join('\n'));
   return out.join('\n\n');
 }
 
@@ -104,4 +117,4 @@ function asksForOptions(message) {
   return /\b(?:what|which|do you have|is there|are there|anything)\b[^.!\n]{0,40}\b(?:under|below|less than|around|cheaper)\b[^.!\n]*\?/i.test(t);
 }
 
-module.exports = { asksForOptions, overLimit, queryFor, pick, swapLine, describe, basketText, onlyPriceAsk, inCategory, priceOf };
+module.exports = { asksForOptions, overLimit, limitText, hasMax, hasMin, queryFor, pick, swapLine, describe, basketText, onlyPriceAsk, inCategory, priceOf };

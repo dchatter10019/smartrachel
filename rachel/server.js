@@ -2892,7 +2892,7 @@ app.post('/chat', async (req, res) => {
     }
     if (bp && !/^__/.test(String(message || ''))) {
       const stBP = getState(sessionKey);
-      stBP.bottlePrice = Object.assign(bp, { at: Date.now() });
+      stBP.bottlePrice = Object.assign(bp, { at: Date.now(), turnMsg: String(message) });   // turnMsg: PRICE SWAPS acts on THIS reading
       saveFlowState();
       console.log('[bottle-price] ' + bp.category + ' ' + (bp.min ? '$' + bp.min + '-' : 'up to ') + '$' + bp.max + ' a bottle, kept for the conversation: ' + JSON.stringify(bp.said));
     }
@@ -4974,7 +4974,10 @@ app.post('/chat', async (req, res) => {
     if (state.step === 'ready' && !state.orderStep && !state.proposalStep && !state.replacingOrder) {
       try {
         const PS = require('./price-swap.js');
-        const bpS = require('./bottle-price.js').read(message);
+        // The limit read for THIS message above (the model's reading when it has one — rule 11), never a second pattern read:
+        // Dec 9 (DC on Slack) the model read "not below $50" as min $50, the pattern here re-read it as max $50 and swapped
+        // Caymus $103 / Phelps $71 / Far Niente $79 DOWN to $38-$49 bottles, twice.
+        const bpS = (state.bottlePrice && state.bottlePrice.turnMsg === String(message)) ? state.bottlePrice : null;
         let sItems = []; try { sItems = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
         const over = bpS && sItems.length ? PS.overLimit(sItems, bpS) : [];
         if (over.length && PS.asksForOptions(message)) { console.log('[price-swap] NOT swapped — the customer asked to see alternatives/options (the model lists them)'); over.length = 0; }
@@ -4987,12 +4990,12 @@ app.post('/chat', async (req, res) => {
             const line = sItems[i], q = PS.queryFor(line);
             let rows = [];
             try {
-              const r = await callShoppingTool('product_query', { queries: [{ name: q, category: bpS.category === 'spirits' ? 'liquor' : 'wine', limit: 24, max_price: bpS.max, min_price: bpS.min || 0 }], zip: state.zip, email: 'line-resolve@getbevvi.com' });
+              const r = await callShoppingTool('product_query', { queries: [{ name: q, category: bpS.category === 'spirits' ? 'liquor' : 'wine', limit: 24, max_price: PS.hasMax(bpS) ? bpS.max : 0, min_price: bpS.min || 0 }], zip: state.zip, email: 'line-resolve@getbevvi.com' });
               rows = ((r && r.results) || []).flatMap(x => x.products || []);
             } catch (e) { console.log('[price-swap] search for ' + JSON.stringify(q) + ' failed: ' + e.message); }
             const row = PS.pick(rows, line, bpS);
-            if (row) { const nl = PS.swapLine(line, row); swaps.push({ from: line, to: nl, qty: line.qty || 1 }); sItems[i] = nl; console.log('[price-swap] ' + line.name + ' $' + PS.priceOf(line) + ' -> ' + row.name + ' $' + PS.priceOf(row) + ' x' + (line.qty || 1) + ' (searched ' + JSON.stringify(q) + ', limit $' + bpS.max + ')'); }
-            else { kept.push(line); console.log('[price-swap] KEPT ' + line.name + ' $' + PS.priceOf(line) + ' — no ' + JSON.stringify(q) + ' of the same type/size at $' + (bpS.min ? bpS.min + '-' : '') + bpS.max + ' here (' + rows.length + ' row(s) searched)'); }
+            if (row) { const nl = PS.swapLine(line, row); swaps.push({ from: line, to: nl, qty: line.qty || 1 }); sItems[i] = nl; console.log('[price-swap] ' + line.name + ' $' + PS.priceOf(line) + ' -> ' + row.name + ' $' + PS.priceOf(row) + ' x' + (line.qty || 1) + ' (searched ' + JSON.stringify(q) + ', limit ' + PS.limitText(bpS) + ')'); }
+            else { kept.push(line); console.log('[price-swap] KEPT ' + line.name + ' $' + PS.priceOf(line) + ' — no ' + JSON.stringify(q) + ' of the same type/size at ' + PS.limitText(bpS) + ' here (' + rows.length + ' row(s) searched)'); }
           }
           const doneTxt = PS.describe(swaps, kept, bpS);
           if (swaps.length) {
@@ -5017,7 +5020,7 @@ app.post('/chat', async (req, res) => {
             return res.json({ text: txt, response: txt });
           }
           // More in the message (a proposal to start, other changes): the flow goes on with the swapped basket, told.
-          state.codeDoneThisTurn = (state.codeDoneThisTurn || []).concat(swaps.map(s => 'swapped ' + s.from.name + ' for ' + s.to.name + ' (' + s.qty + 'x, within the customer\'s $' + bpS.max + ' a bottle)'), kept.map(k => 'kept ' + k.name + ' — nothing of that kind within $' + bpS.max + ' here'));
+          state.codeDoneThisTurn = (state.codeDoneThisTurn || []).concat(swaps.map(s => 'swapped ' + s.from.name + ' for ' + s.to.name + ' (' + s.qty + 'x, within the customer\'s ' + PS.limitText(bpS) + ' a bottle)'), kept.map(k => 'kept ' + k.name + ' — nothing of that kind at ' + PS.limitText(bpS) + ' here'));
           console.log('[price-swap] swaps applied; the rest of the message goes on (' + (asksProposal ? 'proposal ask' : 'other instructions') + ')');
           const _jS = res.json.bind(res);
           res.json = (payload) => { try { const t0 = payload && (payload.text || payload.response); if (typeof t0 === 'string' && doneTxt) { const t = doneTxt + '\n\n' + t0; payload.text = t; payload.response = t; } } catch (e) {} return _jS(payload); };

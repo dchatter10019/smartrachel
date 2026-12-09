@@ -1486,6 +1486,7 @@ async function buildPackage(iv) {
       if (catN==="wine"){capMin=capWineMin;capMax=capWineMax;}
       else if (catN==="beer"){capMin=capBeerMin;capMax=capBeerMax;}
       else if (catN==="spirits"){capMin=capSpiritMin;capMax=capSpiritMax;}
+      var capMiss=false;
       if (capMin||capMax) {
         var inRange=found.filter(function(p){return p.price>=(capMin||0)&&p.price<=(capMax||999999);});
         // Price caps are a PREFERENCE for a named product, never a reason to drop it. Real
@@ -1493,7 +1494,7 @@ async function buildPackage(iv) {
         // because every Tito's match fell below the learned spirits floor (the profile
         // had drifted upward). The customer named it; they get it.
         if (inRange.length>0) found=inRange;
-        else console.log('[buildPackage] caps', capMin, '-', capMax, 'exclude every match for', JSON.stringify(np.name), '— keeping matches (named product)');
+        else { capMiss=true; console.log('[buildPackage] caps', capMin, '-', capMax, 'exclude every match for', JSON.stringify(np.name), '— keeping matches (named product)'); }
       }
       if (catN==='wine' && GENERIC_LINE.test(String(np.name||''))) {
         // A generic still-wine slot takes a full bottle of still wine. Real bug: "White Wine"
@@ -1854,6 +1855,14 @@ async function buildPackage(iv) {
       // exact, never "Hendricks 1L isn't in stock here" next to it (Dec 3, DC on Slack).
       if (altNote && vd.kind==='exact' && !PM.fit(reqForFit,best).missing.length) { console.log('[buildPackage] stand-in for '+JSON.stringify(np.name)+' IS the product asked ('+best.name+') — exact, no "not in stock" note'); altNote=''; }
       var match=altNote ? {kind:'alternative',asked:np.name,note:altNote+(vd.note&&/packs here/.test(vd.note)?'; '+packNote:'')} : vd.kind==='exact' ? {kind:'exact'} : {kind:'closest',asked:np.name,note:vd.note};
+      // Nothing of this kind inside the customer's per-bottle price: the line is kept, and the reply SAYS so (list-reply.js shows
+      // a not-exact line's note). Dec 9 (DC on Slack, 10036): "not below $50" rebuilt Malbec $30.79 / Sauvignon Blanc $37.39 /
+      // Pinot Grigio $13.19 silently — the reviewer's "below the min price" note was dropped as a downsell concern.
+      if (capMiss && ((capMin && best.price < capMin) || (capMax && best.price > capMax))) {
+        var capNote = (capMin && best.price < capMin) ? 'nothing at $'+capMin+'+ a bottle here' : 'nothing at $'+capMax+' or less a bottle here';
+        match = match.kind==='exact' ? {kind:'closest',asked:np.name,note:capNote} : Object.assign({}, match, {note:(match.note?match.note+'; ':'')+capNote});
+        console.log('[buildPackage] '+JSON.stringify(np.name)+' -> '+best.name+' $'+best.price+' — '+capNote+' (said in the reply)');
+      }
       if (nearNote && match.kind==='exact') match={kind:'closest',asked:np.name,note:nearNote};
       else if (nearNote && /isn't carried — \d+ x/.test(nearNote) && match.kind==='closest') match.note=nearNote+(match.note&&match.note.indexOf(nearNote)<0?'; '+match.note:'');
       // The request names two brands' words and the pick has only one of them ("Remy Cointreau" -> Remy Martin

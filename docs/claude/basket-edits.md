@@ -222,3 +222,15 @@ Fix (functions.js): a generic line with a budget target (GENERIC_LINE + genTarge
 its kind is already type-checked ("[buildPackage] better-fit retry skipped ... keeps its $X price target"). shopping-agent.js
 custom_list upgrade reads 60 rows. Staging: $500 -> $329.91 (Prisoner + Flowers Chardonnay), $600 -> $402.51 (Far Niente).
 Scenario 241-wine-list-budget-raise.
+
+## A price FLOOR is not a cap — price swaps act on the model's reading (Dec 9)
+DC on Slack (10036), 6-wine list: "the average price of the bottle should not be below $50". The fact reader (model) read
+min $50 and state.bottlePrice took it, but PRICE SWAPS (server.js) re-read the message with bottle-price.js's pattern (max $50)
+and swapped Caymus $103 / Phelps $71 / Far Niente $79 DOWN to $38-$49 bottles ("every wine is now $50 a bottle or less"), on
+both times DC said it. The rebuild in between kept $13-$37 Malbec / Sauvignon Blanc / Pinot Grigio (nothing at $50+ here) and
+said nothing: the reviewer's "below the min price" note was dropped as a downsell concern and the list reply is code-composed.
+Fix: PRICE SWAPS uses state.bottlePrice when it was read for THIS message (turnMsg), never a second pattern read (rule 11).
+price-swap.js: a max >= 99999 is no max; lines under a min are out of the limit and step UP to the cheapest same-type bottle
+at or above it; limitText() words the reply ("$50.00 or more"). functions.js: a line kept because nothing of its kind is
+inside the per-bottle caps is a not-exact line with the note "nothing at $50+ a bottle here" (list-reply shows it).
+Unit: qa/unit/price-swap.test.js (floor). Scenario 242-bottle-price-floor-not-cap.

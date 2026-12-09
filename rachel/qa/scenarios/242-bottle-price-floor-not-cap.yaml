@@ -1,0 +1,18 @@
+name: bottle-price-floor-not-cap
+# Dec 9 (DC on Slack, 10036): on a 6-wine list (Caymus $103, Phelps $71, Far Niente $79, El Enemigo $31, Cloudy Bay $37 ...)
+# "the average price of the bottle should not be below $50" — the model read min $50, but PRICE SWAPS re-read the message
+# with the bottle-price pattern (max $50) and swapped Caymus / Phelps / Far Niente DOWN to $38-$49 bottles ("every wine is
+# now $50 a bottle or less"), twice. The rebuild in between kept $13-$37 Malbec / Sauvignon Blanc / Pinot Grigio silently.
+# Fix: PRICE SWAPS acts on this turn's saved reading (the model's); a floor swaps cheaper lines UP; a line with nothing in the
+# limit says so in the list reply. Same /chat path for Slack, WhatsApp, email and the connector's rachel_chat.
+tags: [ux]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "11 Madison Ave, New York, NY 10010"
+  - send: "3 red + 3 white wines, total budget $600"
+  - send: "dont give the same wines, each bottle should be unique"
+  - send: "the average price of the bottle should not be below $50"
+    expect:
+      not_matches: "(?i)\\$50(?:\\.00)? a bottle or less|\\$50(?:\\.00)? or less"
+      log_not_contains: ["limit $50.00 or less", "limit $50)"]
