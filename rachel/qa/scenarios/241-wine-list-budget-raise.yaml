@@ -1,0 +1,21 @@
+name: wine-list-budget-raise
+# Dec 9 (DC on Slack, 10010): "3 red + 3 white wines, total budget $500" came back at $290 (Prisoner -> Mondavi Cab,
+# Gavi -> Pouilly-Fuissé), and "increase the budget to $600" returned the exact same list. Two causes: buildPackage's
+# better-fit retry searched the word "white" and took La Scolca Gavi "White Label" $21.99 over the $63 / $77 per-bottle
+# target, and the budget upgrade read only 20 rows of "red wine", where the $60-$100 reds sit past row 20.
+# Fix: a generic line with a price target skips the retry; the upgrade reads 60 rows. Same /chat path on every channel.
+tags: [ux]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "11 Madison Ave, New York, NY 10010"
+  - send: "3 red + 3 white wines, total budget $500"
+    expect:
+      not_contains: ["La Scolca"]
+      log_contains: ["better-fit retry skipped for \"white wine\" — a generic line keeps its $63.33 price target"]
+      log_not_contains: ["better fit for \"white wine\" from \"white\"", "ALTERNATIVE for \"white wine\""]
+  - send: "increase the budget to $600"
+    expect:
+      not_contains: ["La Scolca"]
+      log_contains: ["PARAM-CHANGE OVERRIDE", "better-fit retry skipped for \"white wine\" — a generic line keeps its $76.67 price target"]
+      log_not_contains: ["ALTERNATIVE for \"white wine\""]

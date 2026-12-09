@@ -1190,7 +1190,9 @@ async function executeTool(name, input) {
           const targetPrice = lineBudget / item.qty;
           if (targetPrice > item.price * 1.3) {
             const searchTerm = (item.label || item.name).split(' ').slice(0,2).join(' ');
-            const candidates = await searchWithFallbacks(loc.kitchen, loc.client, searchTerm, 20);
+            // 60 rows, not 20: a "red wine" search lists the $60-$100 reds past row 20, so the upgrade only ever saw one
+            // bottle above $55 and a $500 and a $600 list came back the same (Dec 9, DC on Slack, 10010).
+            const candidates = await searchWithFallbacks(loc.kitchen, loc.client, searchTerm, 60);
             const rejectedStyle = [];
             const better = candidates
               .map(function(p) { return { inventory: STOCK.inv(p), name: p.name, price: p.salePrice||p.price||0, upc: p.upc||'', url: p.url||'', product_id:(p.corpProductFilter&&p.corpProductFilter.corpProductId)||p.id||'', establishmentId: p.establishmentId||'', size: (p.size&&p.units?p.size+p.units:(p.sizeStr||'')) }; })

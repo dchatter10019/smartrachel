@@ -1593,7 +1593,12 @@ async function buildPackage(iv) {
       var best=found[0];
       // Not an exact fit: retry the search with just the request's distinctive words + pack count. Real bug:
       // "Bud Light 30 pack cans" returned the Platinum seltzer; "bud light 30" returns the lager 30-pack.
-      if (PM.verdict(reqForFit,best).kind!=='exact' && !altRef0 && !np._miCampo) {
+      // A generic line with a budget target ("white wine" x3 on a $500 list) is a KIND, already type-checked above: the
+      // retry searched the bare word "white" and took La Scolca Gavi "White Label" ($21.99) over a $63 / $77 target because
+      // its name has the word — so a $500 and a $600 build came back identical (Dec 9, DC on Slack, 10010).
+      var genTargeted = tgtP && !altRef0 && GENERIC_LINE.test(String(np.name||''));
+      if (genTargeted && PM.verdict(reqForFit,best).kind!=='exact') console.log('[buildPackage] better-fit retry skipped for '+JSON.stringify(np.name)+' — a generic line keeps its $'+tgtP.toFixed(2)+' price target ('+best.name+' $'+best.price+')');
+      if (PM.verdict(reqForFit,best).kind!=='exact' && !altRef0 && !np._miCampo && !genTargeted) {
         var sk=PM.searchKey(reqForFit);
         if (sk && sk!==String(np.name).toLowerCase()) {
           var seen={}; found.forEach(function(p){seen[p.product_id||p.name]=1;});
@@ -1614,7 +1619,7 @@ async function buildPackage(iv) {
       // that style and take it if it fits better — "Sam Adams Octoberfest" -> an Oktoberfest, not Boston Lager.
       if (!altNote) {
         var f0=PM.fit(reqForFit,best), sq1=f0.missing.length ? PM.styleQuery(reqForFit, f0.missing) : '';
-        if (sq1 && f0.missing.some(PM.isStyle) && !np._miCampo) {
+        if (sq1 && f0.missing.some(PM.isStyle) && !np._miCampo && !genTargeted) {   // a generic "white wine" line: "white" is its kind, not a style to search (Dec 9)
           var alt1=(await doSearch(sq1, catN)).filter(function(p){return !isMini(p)&&altSane(p);});
           alt1.sort(function(a,b){return PM.fit(reqForFit,b).score-PM.fit(reqForFit,a).score;});
           if (alt1.length && PM.fit(reqForFit,alt1[0]).score>f0.score) {

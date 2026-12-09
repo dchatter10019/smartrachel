@@ -211,3 +211,14 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   (rule) or classified add_item >= 0.8 reach this route ("let's go with Tito's 750ml for vodka" scores ~0.6-0.7 -> the
   model's confirm_substitute). Scenarios 165-169, qa/unit/add-replace.test.js. Open: F-0296 (model-written swap reply
   invented a price), F-0297 (search "Oyster Bay Sauvignon Blanc" also returns 5 Cabernet Sauvignons).
+
+## Generic list lines keep their budget target; budget raise reaches pricier bottles (Dec 9)
+DC on Slack (10010): "3 red + 3 white wines, total budget $500" came back at $290 and "increase the budget to $600" returned
+the same list. buildPackage picked whites near the per-bottle target ($63 / $77: Stags' Leap / Far Niente Chardonnay), then
+the better-fit retry and the style-word ALTERNATIVE step both searched the word "white" and took La Scolca Gavi "White
+Label" $21.99 because its name has the word. The budget upgrade then read only 20 rows of "red wine" (the $60-$100 reds sit
+past row 20) so it found the same bottles at both budgets.
+Fix (functions.js): a generic line with a budget target (GENERIC_LINE + genTarget, not an alternative) skips both retries —
+its kind is already type-checked ("[buildPackage] better-fit retry skipped ... keeps its $X price target"). shopping-agent.js
+custom_list upgrade reads 60 rows. Staging: $500 -> $329.91 (Prisoner + Flowers Chardonnay), $600 -> $402.51 (Far Niente).
+Scenario 241-wine-list-budget-raise.
