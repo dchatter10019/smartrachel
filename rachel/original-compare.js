@@ -388,4 +388,4 @@ function reconcileNamed(namedProducts, text) {
   return log;
 }
 
-module.exports = { labelCount, notAProductLine, cleanPastedLine, reconcileNamed, namedFromRow, namedFromListLine, parseRequest, compare, render, reply, isCompareAsk, isApplyAsk, requestNotes, applyNotBoth };
+module.exports = { labelCount, notAProductLine, cleanPastedLine, reconcileNamed, namedFromRow, namedFromListLine, parseRequest, matchScore, compare, render, reply, isCompareAsk, isApplyAsk, requestNotes, applyNotBoth };

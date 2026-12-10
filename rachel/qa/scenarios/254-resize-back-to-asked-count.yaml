@@ -1,0 +1,20 @@
+name: resize-back-to-asked-count
+# Dec 10 (DC on Slack): the list asked "1 x 1L" of each; the basket held 2 x 750 mL; "I asked for 1 L bottles" resized at the same
+# volume -> 2 x 1 L. Back in the size the list asked for, the list's own count is used (server.js SIZE ONLY): 1 x 1 L.
+tags: [ux]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "2 Lovell Lane, New Rochelle, NY 10804"
+  - send: "• Ketel One 1 x 1L btl\n• Woodford Reserve 1 x 1L btl\n• Campari 1 x 1L btl"
+    expect:
+      matches: "1x Ketel One[^\\n]*1 L"
+  - send: "use only 750 ml bottles"
+    expect:
+      matches: "Ketel One[^\\n]*750"
+  - send: "I asked for 1 L bottles"
+    expect:
+      matches: "1x Ketel One[^\\n]*1 L"
+      contains: ["with the counts from your list"]
+      not_contains: ["→ 2x"]
+      log_contains: ["the customer's list asked 1 x 1000 mL"]

@@ -5069,7 +5069,7 @@ app.post('/chat', async (req, res) => {
         state.bottleSizeOnly = wantMl;
         const isWS = li => /^(?:wine|spirits?|liquor)$/i.test(String(li.category || '')) || /^spirit:|^(?:red|white|rose|sparkling)$/.test(require('./drink-type.js').typeOf({ name: li.name }));
         const off = itS.filter(li => isWS(li) && !/\b\d+\s*x\s*\d/i.test(li.name) && BO.mlOf(li.name + ' ' + (li.size || '')) && Math.abs(BO.mlOf(li.name + ' ' + (li.size || '')) - wantMl) > wantMl * 0.05);
-        const resized = [], kept = [];
+        const resized = [], kept = []; let listCountUsed = false;
         const restS0 = BO.remainderOf(message).toLowerCase();
         for (const li of off) {
           // a line the rest of the message changes ("use high west for bourbon") is left to it — never "kept" then swapped
@@ -5085,7 +5085,17 @@ app.post('/chat', async (req, res) => {
           } catch (e) { console.log('[size-only] search failed for ' + li.name + ': ' + e.message); }
           const p = BO.sameInSize(li.name, prods, wantMl);
           if (!p) { kept.push(li.name); console.log('[size-only] KEPT ' + li.name + ' — not carried in ' + wantMl + ' mL (' + prods.length + ' result(s) searched)'); continue; }
-          const q = Math.max(1, Math.ceil(q0 * ml0 / wantMl - 0.02));
+          let q = Math.max(1, Math.ceil(q0 * ml0 / wantMl - 0.02));
+          // The customer's own count for this product IN this size wins over the volume (Dec 10, DC on Slack: "Ketel One 1 x 1L btl"
+          // had gone in as 2 x 750 mL; "I asked for 1 L bottles" made it 2 x 1 L "same volume" — the list said 1). Their original
+          // list line (state.originalRequest) for this product, with a count, in wantMl bottles = that count.
+          try {
+            const OCq = require('./original-compare.js');
+            const rowsQ = OCq.parseRequest(state.originalRequest || '').filter(r => r.counted && r.ml && r.qty > 0 && r.pack === 1 && Math.abs(r.ml / r.qty - wantMl) <= wantMl * 0.05);
+            let bestQ = null, bsQ = 0;
+            for (const r of rowsQ) { const sc = Math.max(...r.names.map(n => OCq.matchScore(n, { name: li.name }))); if (sc > bsQ) { bsQ = sc; bestQ = r; } }
+            if (bestQ && bsQ >= 1 && bestQ.qty !== q) { listCountUsed = true; console.log('[size-only] ' + li.name + ': the customer\'s list asked ' + bestQ.qty + ' x ' + wantMl + ' mL (' + JSON.stringify(bestQ.text) + ') — ' + bestQ.qty + ', not ' + q + ' by volume'); q = bestQ.qty; }
+          } catch (e) { console.log('[size-only] original-request count check failed: ' + e.message); }
           const inv = Number(p.in_stock != null ? p.in_stock : p.inventory);
           if (inv > 0 && inv < q) { kept.push(li.name + ' (only ' + inv + ' in ' + wantMl + ' mL in stock)'); console.log('[size-only] KEPT ' + li.name + ' — ' + p.name + ' has ' + inv + ' in stock, ' + q + ' needed (stock.js)'); continue; }
           const r = await applyBasketSubstitute(sessionKey, email, li.name, p.name, parseFloat(p.salePrice || p.price) || 0, p.sizeStr || p.size || '', { qty: q });
@@ -5094,7 +5104,7 @@ app.post('/chat', async (req, res) => {
         }
         saveFlowState();
         const sizeL = wantMl >= 1000 ? (wantMl / 1000) + ' L' : wantMl + ' mL';
-        const said = (resized.length ? 'Done — ' + sizeL + ' bottles only, same amount to drink:\n' + resized.map(x => '• ' + x).join('\n') : (off.length ? '' : 'Everything is already in ' + sizeL + ' bottles.'))
+        const said = (resized.length ? 'Done — ' + sizeL + ' bottles only, ' + (listCountUsed ? 'with the counts from your list' : 'same amount to drink') + ':\n' + resized.map(x => '• ' + x).join('\n') : (off.length ? '' : 'Everything is already in ' + sizeL + ' bottles.'))
           + (kept.length ? (resized.length ? '\n\n' : '') + 'Not carried in ' + sizeL + ' here, so I kept ' + (kept.length === 1 ? 'it' : 'them') + ' as is: ' + kept.join(', ') + '. Say "find another" and I\'ll look for one in ' + sizeL + '.' : '');
         console.log('[size-only] ' + sizeL + ' only: ' + resized.length + ' line(s) resized, ' + kept.length + ' kept | session size ' + wantMl);
         const restS = BO.remainderOf(message);

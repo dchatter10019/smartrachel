@@ -440,3 +440,7 @@ Also: 47-add-confirm-costly no longer pins Opus One 1.5 L $1,099.99 (gone from t
 3. list-reply.js: a numbered list in the model's reply that only repeats the basket lines is dropped (was kept as options and
    the reply ended "Which one would you like?").
 Scenario 253-count-x-size-list-and-swap-size (10804).
+4. (same day) Resizing back to the size the list asked for used the volume, not the list's count: 2 x 750 mL -> "I asked for
+   1 L bottles" -> 2 x 1 L (list: 1 x 1L). server.js SIZE ONLY: the original request's counted line for the product in that
+   size sets the count ("[size-only] ... the customer's list asked N x ... mL"); the reply says "with the counts from your
+   list". Scenario 254-resize-back-to-asked-count.
