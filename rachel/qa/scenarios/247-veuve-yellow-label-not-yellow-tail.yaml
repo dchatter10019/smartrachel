@@ -1,0 +1,12 @@
+name: veuve-yellow-label-not-yellow-tail
+# Dec 9 (DC on Slack, 10011): "need the Veuve Clicquot yellow label" (not carried there) listed 8 Yellow Tail wines: the
+# product_query fallback searched the missing name word "yellow" alone. A colour word is never searched without the producer.
+# Same /chat path on every channel.
+tags: [ux]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "503 W 24th St, New York, NY 10011"
+  - send: "need 2 bottles of Veuve Clicquot yellow label"
+    expect:
+      not_contains: ["Yellow Tail"]

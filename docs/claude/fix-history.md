@@ -411,3 +411,14 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
      line widens to its unbanded pool, then searches the colour's main grapes (drink-type.js type check, same range).
   3. "i like all the bottles.. create a proposal" after Rachel listed picks -> PDF of the old 2-line basket (edit reader ops []).
      edit-reader.js prompt: taking ALL listed products = add every one (replacing the lines they were picks for).
+- Dec 10 (DC's Dec 9 Slack sessions), four more fixes, scenarios 246-248 + list-reply unit test:
+  1. "7 Times Square, Floor 23rd Floor ... 10036": Google answered with the tower's other address (155 W 41st St, 10018) and
+     Rachel asked 3x. server.js: a different house number from Google keeps the typed address (both the address step and an
+     address change); "the same address again" = same street + zip (sameStreetAddr); "Square" etc. count as street words in the
+     request-vs-answer check; a kept multi-line address is stored on one line.
+  2. "Veuve Clicquot yellow label" (not carried) listed 8 Yellow Tail wines: shopping-agent product_query never searches a lone
+     colour word without the producer.
+  3. "3 x Veuve Clicquot" became 3x La Grande Dame 1998 ($236.49) silently: buildPackage "PRICIER CUVEE" — a brand-only line
+     whose pick is > 2.5x the brand's web market price (catalog-guard) is kept and shown as not exact, with both prices.
+  4. The Hibiki stock shortage was said twice (code note + model's question): list-reply.js compose drops a model question about
+     a line the code's note (state.replyNote) already covers.

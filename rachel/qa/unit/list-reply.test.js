@@ -68,5 +68,13 @@ console.log('not-exact lines are shown with the reason (Sep 29, Sean: 7 silent s
   hasnt('an exact line is not listed as a recommendation', r.text, '• Bud Light');
   eq('ends with the swap question', /Want me to keep these, or swap any of them\?$/.test(r.text), true);
 }
+// Dec 9 (DC on Slack): the code's stock note AND the model's own "Heads-up on the Hibiki ... want me to find a similar?" — said once.
+{
+  const itH = [{ name: 'Hibiki Japanese Harmony Blended Whisky - 750 ML', qty: 2, price: 108.34, match: { kind: 'exact' } }, { name: 'LALO Blanco Tequila - 750 ML', qty: 2, price: 52.79, match: { kind: 'exact' } }];
+  const llmH = 'Here you go.\n\n⚠️ *Heads-up on the Hibiki:* Only 2 bottles are in stock (you asked for 3). I\'ve added 2 — want me to find a similar Japanese whisky to fill the third?';
+  const noteH = 'Hibiki Japanese Harmony Blended Whisky - 750 ML: the store has only 2 in stock (you asked for 3), so I put 2 in your cart.';
+  eq('the model\'s stock question is dropped when the code\'s note covers that line', /Heads-up/.test(compose({ items: itH, unmatched: [], llmText: llmH, codeNote: noteH }).text), false);
+  eq('kept when no code note covers it', /Heads-up/.test(compose({ items: itH, unmatched: [], llmText: llmH }).text), true);
+}
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

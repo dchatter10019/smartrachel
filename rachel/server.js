@@ -1379,6 +1379,15 @@ async function deliveryWindowsOn(state, datePhrase, custZone) {
 // wrong (Nov 16: "1580 Park Avenue, New York, NY 10029" -> labeled 10019, but its point is in East Harlem, 10029), so the
 // street's point is compared with both zips' centres: wrong only when it is nearer Google's zip. Any lookup failing = not
 // wrong (never block an address on missing data). Zip centres are cached for the process.
+// The house number of an address's first part ("7 Times Square, ..." -> "7"; "155 W 41st St" -> "155"); '' when none. Mechanical.
+function houseNo(a) { const m = String(a || '').trim().match(/^(?:[^,\d]*,\s*)?(\d{1,6}[a-z]?)\s+[A-Za-z]/i); return m ? m[1].toLowerCase() : ''; }
+// The same street address sent again in other words ("7 Times Square, Floor 23rd Floor, Manhattan New York, NY 10036" then
+// "7 Times Square, New York, NY 10036"): house number + street words of the first part, and the zip when both have one.
+function sameStreetAddr(a, b) {
+  const st = x => String(x || '').split(/[,\n]/)[0].toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\b(?:street|st|avenue|ave|square|sq|road|rd|boulevard|blvd|drive|dr|place|pl|west|w|east|e|north|n|south|s)\b/g, m => m[0]).replace(/\s+/g, ' ').trim();
+  const za = require('./address-extract.js').zipOf(a), zb = require('./address-extract.js').zipOf(b);
+  return !!(houseNo(a) && st(a) && st(a) === st(b) && (!za || !zb || za === zb));
+}
 const ZIP_CENTRE = {};
 async function zipMismatchReal(geo, typedZip) {
   try {
@@ -3711,11 +3720,11 @@ app.post('/chat', async (req, res) => {
         console.log('[addr] zip mismatch — customer accepted Google\'s address: ' + mm.formatted);
         message = mm.formatted; msgLower = message.toLowerCase();
         addrMismatchKept = true;   // a yes is final — never the same question again (Nov 19: "yes" re-asked 3x for SeaTac)
-      } else if (normA(message) === normA(mm.typed)) {
+      } else if (normA(message) === normA(mm.typed) || sameStreetAddr(message, mm.typed)) {
         console.log('[addr] zip mismatch — customer sent the same address again, keeping what they typed: ' + JSON.stringify(mm.typed));
         addrMismatchKept = true;
       } else if (['addr', 'addr_new'].includes(state.step) && !require('./address-extract.js').findAddress(message)
-          && !/\b\d{1,6}\s+(?:[A-Za-z0-9'.-]+\s+){0,4}?(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Dr|Drive|Ln|Lane|Way|Pl|Place|Ct|Court|Pkwy|Plaza|Broadway)\b/i.test(message)
+          && !/\b\d{1,6}\s+(?:[A-Za-z0-9'.-]+\s+){0,4}?(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Way|Pl|Place|Ct|Court|Pkwy|Parkway|Plaza|Broadway|Sq|Square|Ter|Terrace|Hwy|Highway|Cir|Circle|Row|Bowery)\b/i.test(message)   // "7 Times Square" is a street (Dec 9: held as a request)
           && message.trim().split(/\s+/).length >= 3) {
         // A request instead of an answer ("I need 500 bottles of Tito's 750 ML"): held for after the address and the question
         // asked again (Nov 27 nightly, stock-limits: it was geocoded as an address -> "I couldn't find that address", request lost).
@@ -3784,6 +3793,11 @@ app.post('/chat', async (req, res) => {
           console.log('[geocode]', JSON.stringify(addrText).slice(0, 60), '->', geo.formatted + (addrOnly ? ' (address only — the message is the address)' : ''));
           message = addrOnly ? geo.formatted : message.replace(addrText, geo.formatted);
           state.geocoded = { formatted: geo.formatted, zip: geo.zip, lat: geo.lat, lng: geo.lng };
+        } else if (['addr', 'addr_new'].includes(state.step) && !addrMismatchKept && houseNo(addrText) && houseNo(geo.formatted) && houseNo(addrText) !== houseNo(geo.formatted)) {
+          // Google answered with ANOTHER street address ("7 Times Square, NY 10036" -> Times Square Tower, "155 W 41st St, 10018";
+          // Dec 9, DC on Slack: asked 3 times, then the floor was lost). That says nothing about the typed zip: kept as typed.
+          console.log('[geocode] zip mismatch ' + hadZip + ' vs ' + geo.zip + ' — Google matched a different street address (' + geo.formatted + ', house no. ' + houseNo(geo.formatted) + ' vs ' + houseNo(addrText) + '): keeping the typed address');
+          if (/\n/.test(message.trim())) message = message.trim().replace(/\s*\n\s*/g, ', ');   // one line, like a geocoded one
         } else if (['addr', 'addr_new'].includes(state.step) && !addrMismatchKept && await zipMismatchReal(geo, hadZip)) {
           // The street is somewhere else than the zip says. Ask, never store it silently (Nov 16, DC on Slack: "425 W 53rd St,
           // New York, NY 10105" — Google: 10019 — was accepted; the order went to the wrong street for a 10105 delivery).
@@ -4609,7 +4623,9 @@ app.post('/chat', async (req, res) => {
         if (!addrMismatchKept && !state.orderStep && !state.proposalStep) {
           const gR = await geocodeAddress(am[1]).catch(() => null);
           console.log('[addr] verified at ready: ' + JSON.stringify(am[1]) + ' -> ' + (gR ? gR.formatted + ' (' + gR.zip + ')' : 'no geocode'));
-          if (gR && gR.zip && gR.zip !== newZip && await zipMismatchReal(gR, newZip)) {
+          const otherNoR = gR && houseNo(am[1]) && houseNo(gR.formatted) && houseNo(am[1]) !== houseNo(gR.formatted);   // Google matched another street address: not a zip question (Dec 9)
+          if (otherNoR && gR.zip !== newZip) console.log('[geocode] zip mismatch (address change) ' + newZip + ' vs ' + gR.zip + ' — Google matched a different street address (' + gR.formatted + '): keeping the typed address');
+          if (gR && gR.zip && gR.zip !== newZip && !otherNoR && await zipMismatchReal(gR, newZip)) {
             state.addrMismatch = { typed: String(message).trim(), formatted: gR.formatted, zip: gR.zip }; saveFlowState();
             console.log('[geocode] zip mismatch — asking the customer (address change): typed ' + newZip + ', Google ' + gR.zip + ' (' + gR.formatted + ')');
             const bR = format === 'slack' ? '*' : '';
@@ -5837,7 +5853,7 @@ app.post('/chat', async (req, res) => {
             if (evL && evL.ev && evL.ev.list_build && !evL.actions.includes('placed_order') && (!evL.actions.includes('generated_proposal') || emailQuote)) {
               let itL = []; try { itL = JSON.parse(st.lastLineItems || '[]'); } catch (e) {}
               if (itL.length) {
-                const cL = listReply.compose({ items: itL, unmatched: evL.unmatched, llmText: orig });
+                const cL = listReply.compose({ items: itL, unmatched: evL.unmatched, llmText: orig, codeNote: st.replyNote || '' });
                 console.log(cL.log);
                 evL.unmatched.sort((a, b) => (listReply.isNamed(b) ? 1 : 0) - (listReply.isNamed(a) ? 1 : 0));   // the CTA offers a substitute for [0]: a named product first
                 listText = cL.text;

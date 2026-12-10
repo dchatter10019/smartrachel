@@ -669,7 +669,10 @@ async function executeTool(name, input) {
         const cat0 = String((rm.products[0] && rm.products[0].category) || '').toLowerCase();
         // One short word alone ("blue" of "Johnnie Walker Blue") matches unrelated bottles (Blue Chair Bay) — not searched;
         // the producer's other bottles still never stand in for it.
+        // A colour word alone is another brand's first word ("Veuve Clicquot Yellow Label" -> "yellow" -> 8 Yellow Tail wines;
+        // Dec 9, DC on Slack, 10011): a colour is a label of the producer's bottle, never searched without the producer.
         if (missing.length === 1 && missing[0].length < 5) console.log('[product_query] ' + JSON.stringify(alone) + ' too short to search alone');
+        else if (missing.length === 1 && /^(?:yellow|blue|black|white|red|gold|golden|green|silver|orange|pink|purple|gr[ae]y|brown|platinum|blanc|noir|rouge|rose|rosé)$/i.test(missing[0])) console.log('[product_query] ' + JSON.stringify(alone) + ' is a colour — not searched without the producer (another brand starts with it)');
         else try {
           named = ((await searchWithFallbacks(loc.kitchen, loc.client, alone, Math.max(q.limit || 5, 12))) || [])
             .filter(p => { const pr = p.salePrice || p.price || 0; return pr >= priceRange.min && pr <= priceRange.max && pr > 0; })

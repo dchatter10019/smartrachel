@@ -1,0 +1,15 @@
+name: address-other-street-no-loop
+# Dec 9 (DC on Slack): "7 Times Square, Floor 23rd Floor, Manhattan New York, NY 10036" — Google answered with the same tower's
+# other address (155 W 41st St, 10018) and Rachel asked "is that the right place?" three times; the same address re-sent
+# without the floor was not "the same address", the third try ("7 Times Square, New York, NY") was held as a request, and the
+# floor was lost. Fix: a different house number from Google is not a zip question (typed address kept); "the same address
+# again" compares street + zip; "Square" is a street word. Same /chat path on every channel.
+tags: [ux]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "new order"
+  - send: "7 Times Square, Floor 23rd Floor\nManhattan New York, NY 10036"
+    expect:
+      not_contains: ["155 W 41st", "Is that the right place"]
+      log_contains: ["Google matched a different street address"]

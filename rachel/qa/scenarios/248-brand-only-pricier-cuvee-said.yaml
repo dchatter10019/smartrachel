@@ -1,0 +1,13 @@
+name: brand-only-pricier-cuvee-said
+# Dec 9 (DC on Slack, 10011): "3 x Veuve Clicquot" became 3x La Grande Dame 1998 at $236.49 ($709) with no word — the store
+# has no Yellow Label, and the rosé was (rightly) not taken. A brand-only line whose only match costs over 2.5x the brand's
+# web market price is kept and the reply says so (numbers only). Same /chat path on every channel.
+tags: [ux]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "503 W 24th St, New York, NY 10011"
+  - send: "3 x Veuve Clicquot\n2 x LALO Blanco Tequila\n1 x Monkey 47 Gin\nneed these"
+    expect:
+      log_contains: ["PRICIER CUVEE"]
+      contains: ["the only Veuve Clicquot this store has"]

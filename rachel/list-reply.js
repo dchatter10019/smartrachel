@@ -42,7 +42,7 @@ function pickBlocks(text) {
 
 // items: basket lines; unmatched: names the list couldn't match (events.unmatched); llmText: the LLM's reply.
 // Returns { text, named: [...], generic: [...], blocks, log } — named unavailable first (the CTA offers for [0]).
-function compose({ items, unmatched, llmText }) {
+function compose({ items, unmatched, llmText, codeNote }) {
   const q = li => li.qty || li.quantity || 1, pr = li => parseFloat(li.price) || 0;
   const lines = items.map(li => q(li) + 'x ' + li.name + ' — ' + money(pr(li)) + ' ea = ' + money(q(li) * pr(li)));
   const total = items.reduce((a, li) => a + q(li) * pr(li), 0);
@@ -71,6 +71,15 @@ function compose({ items, unmatched, llmText }) {
       && !/\b(?:place the order|pdf proposal|keep these|swap any|anything else|which one would you like|which would you like from|swap|sizes?|options?|alternatives?|instead|one of (?:these|those|the)|above|substitute)\b/i.test(pg)
       && !named.concat(generic).some(n => { const bw = brandWords(n).slice(0, 2); return bw.length && bw.every(w => norm(pg).includes(w)); }))
     .slice(-2);
+  // A question about a line the code's own note already covers (stock: "Hibiki ...: the store has only 2 in stock" + the
+  // model's "Heads-up on the Hibiki: Only 2 bottles are in stock ... want me to find a similar ...?") is said once — the code's
+  // (Dec 9, DC on Slack). Text matching of two replies, not the customer's wording.
+  const noteN = norm(codeNote || '');
+  if (noteN) for (let qi = modelQs.length - 1; qi >= 0; qi--) {
+    const pg = norm(modelQs[qi]);
+    const hit = (items || []).find(li => { const bw = brandWords(li.name).slice(0, 2); return bw.length && bw.every(w => pg.includes(w) && noteN.includes(w)); });
+    if (hit) { console.log('[list-reply] the model\'s question about ' + JSON.stringify(hit.name) + ' dropped — the code\'s note already says it'); modelQs.splice(qi, 1); }
+  }
   if (modelQs.length) console.log('[list-reply] the model\'s own question(s) kept: ' + JSON.stringify(modelQs.map(x => x.slice(0, 80))));
   if (blocks.length) text += '\n\n' + (blocks.length === 1 ? 'Which one would you like?' : 'Which would you like from each list?');
   else if (modelQs.length) text += '\n\n' + modelQs.join('\n\n');

@@ -1882,6 +1882,25 @@ async function buildPackage(iv) {
       // The stand-in search found the product itself ("Hendricks 1L" -> Hendrick's Gin - 1 L: the first search needs the apostrophe):
       // exact, never "Hendricks 1L isn't in stock here" next to it (Dec 3, DC on Slack).
       if (altNote && vd.kind==='exact' && !PM.fit(reqForFit,best).missing.length) { console.log('[buildPackage] stand-in for '+JSON.stringify(np.name)+' IS the product asked ('+best.name+') — exact, no "not in stock" note'); altNote=''; }
+      // A brand named with no bottle ("3 x Veuve Clicquot") whose only match here is a far pricier cuvée of it (La Grande Dame
+      // 1998 at $236.49 vs ~$60 for the usual bottle): kept, and the reply SAYS so (Dec 9, DC on Slack, 10011: $709 of La
+      // Grande Dame went in silently). Numbers only: the web market price of the name asked vs the pick's price.
+      if (!altNote && vd.kind==='exact' && namesBrand && !np._sizeTo && CORE_FIRST.extraWords(np.name,best.name)>=3) {
+        try {
+          var CGp=require('/home/ubuntu/store-agent/catalog-guard.js'), zipP=String(iv.zip||'')||((kitchenLocation.match(/^zip:(\d{5})/)||[])[1]||'');
+          var probeP={name:np.name, size:'750', units:'ML'}, mP=zipP?CGp.cachedMarket(probeP, zipP):null, medP=mP&&mP.median||0;
+          if (!medP && zipP) {
+            if (!marketWaitUntil) marketWaitUntil=Date.now()+35000;
+            var waitP=marketWaitUntil-Date.now();
+            if (waitP>0) { var lkP=await Promise.race([CGp.lookupMarket(probeP, zipP), new Promise(function(r){setTimeout(function(){r(null);},Math.min(waitP,15000));})]).catch(function(){return null;}); medP=lkP&&lkP.median||0; }
+            else CGp.lookupMarket(probeP, zipP).catch(function(){});
+          }
+          if (medP && best.price > medP*2.5) {
+            console.log('[buildPackage] PRICIER CUVEE: '+JSON.stringify(np.name)+' -> '+best.name+' $'+best.price+' — the usual bottle is ~$'+medP.toFixed(2)+' (web market); kept, the customer is told');
+            vd={kind:'closest', note:'the only '+PM.displayName(np.name)+' this store has — $'+Number(best.price).toFixed(2)+' a bottle, vs about $'+Math.round(medP)+' for the usual one'};
+          } else if (medP) console.log('[buildPackage] price check '+JSON.stringify(np.name)+' -> '+best.name+' $'+best.price+' vs market ~$'+medP.toFixed(2)+' — fine');
+        } catch(e) { console.log('[buildPackage] market price check failed for '+JSON.stringify(np.name)+': '+e.message); }
+      }
       var match=altNote ? {kind:'alternative',asked:np.name,note:altNote+(vd.note&&/packs here/.test(vd.note)?'; '+packNote:'')} : vd.kind==='exact' ? {kind:'exact'} : {kind:'closest',asked:np.name,note:vd.note};
       // Nothing of this kind inside the customer's per-bottle price: the line is kept, and the reply SAYS so (list-reply.js shows
       // a not-exact line's note). Dec 9 (DC on Slack, 10036): "not below $50" rebuilt Malbec $30.79 / Sauvignon Blanc $37.39 /
