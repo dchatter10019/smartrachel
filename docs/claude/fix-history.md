@@ -444,3 +444,13 @@ Scenario 253-count-x-size-list-and-swap-size (10804).
    1 L bottles" -> 2 x 1 L (list: 1 x 1L). server.js SIZE ONLY: the original request's counted line for the product in that
    size sets the count ("[size-only] ... the customer's list asked N x ... mL"); the reply says "with the counts from your
    list". Scenario 254-resize-back-to-asked-count.
+
+## Dec 10 — delivery date / time re-asked five times ("December 12th between 12-4p est") (DC, Slack)
+Only the FIRST answer to "What delivery date and time?" (the contact-offered turn) was read by the order reader; every later
+answer went to chrono alone, which reads no hour in "12p" / "12-4p" and gave "Could you give me a specific delivery date and
+time?" each time. And the reader's own time ("12p") was handed to chrono as written.
+- server.js details step: every answer while the time is not validated is read by the order reader (readChatOrder) first.
+- order-reader.js: start_time keeps the range's am / pm ("12-4p" -> "12pm", "11-2p" -> "11am"); "12p" -> "12pm" (format).
+- validateDeliveryTime: "12p" / "12-4p" formats normalised for chrono (mechanical); a date alone lists that day's windows and
+  keeps the date (orderData.windowsDate) for the time answer; the zone question shows the date ("12pm on Sat, Dec 12").
+Scenarios 255 / 256.

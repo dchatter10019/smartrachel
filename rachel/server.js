@@ -1432,7 +1432,21 @@ async function validateDeliveryTime(state, message, email, format, res) {
   const msgForParse = String(message).replace(/\b(PST|PDT|PT|MST|MDT|MT|CST|CDT|CT|EST|EDT|ET)\b/gi, '')
     .replace(/\b(pacific|mountain|central|eastern)(\s+(standard|daylight))?(\s+time)?\b|\b(west|east) coast( time)?\b/gi, '').replace(/\s+/g, ' ').trim();
   // read on the calendar of the zone the time is in (customer's, else the delivery address's) — never the server's UTC day
-  const parsedResults = require('./chrono-today.js').parse(msgForParse, new Date(), { zone: custZone || storeZone });
+  // Time formats chrono reads no hour in (Dec 10, DC on Slack: "December 12th between 12-4p est" re-asked five times): "12p" /
+  // "4a" -> "12pm" / "4am"; a range "12-4p" / "11-2p" / "10-12p" -> its start with the meridiem it has. Mechanical (formats only).
+  const msgN = msgForParse
+    .replace(/\b(\d{1,2})(:\d{2})?\s*(?:-|–|to)\s*(\d{1,2})(:\d{2})?\s*([ap])\.?m?\.?(?![a-z])/gi, (m0, h1, m1, h2, m2, ap) => {
+      const a = ap.toLowerCase(); let a1 = a;
+      if (a === 'p' && +h1 !== 12 && (+h1 > +h2 || +h2 === 12)) a1 = 'a';   // "11-2p" / "10-12p" start in the morning
+      return h1 + (m1 || '') + a1 + 'm - ' + h2 + (m2 || '') + a + 'm'; })
+    .replace(/\b(\d{1,2})(:\d{2})?\s*([ap])\.?(?![a-z])/gi, '$1$2$3m');
+  if (msgN !== msgForParse) console.log('[delivery] time format read: ' + JSON.stringify(msgForParse.slice(0, 60)) + ' -> ' + JSON.stringify(msgN.slice(0, 60)));
+  let parsedResults = require('./chrono-today.js').parse(msgN, new Date(), { zone: custZone || storeZone }); let dateCarried = '';
+  // A time with no date, answering windows listed for a date (or a date asked without a time): that date.
+  if (parsedResults.length && parsedResults[0].start.isCertain('hour') && !parsedResults[0].start.isCertain('day') && !parsedResults[0].start.isCertain('weekday') && state.orderData.windowsDate) {
+    const withD = require('./chrono-today.js').parse(state.orderData.windowsDate + ' ' + msgN, new Date(), { zone: custZone || storeZone });
+    if (withD.length && withD[0].start.isCertain('hour')) { console.log('[delivery] time "' + msgN.slice(0, 30) + '" read on the date asked about: ' + state.orderData.windowsDate); parsedResults = withD; dateCarried = state.orderData.windowsDate; }
+  }
   const hasTime = !!(parsedResults.length && parsedResults[0].start.isCertain('hour'));
   // The answer to "which time zone?": the held time, read in that zone.
   if (!hasTime && statedZone && state.orderData.pendingWhen) {
@@ -1446,7 +1460,8 @@ async function validateDeliveryTime(state, message, email, format, res) {
     console.log('[delivery-tz] no time zone stated or known for "' + message.slice(0, 40) + '" — asking (delivery address is on ' + where + ' time)');
     // The time read is said back (Nov 16, DC: the email's "Delivery Window: 10:00 AM – 12:00 PM" was read, but the reply only
     // asked "Which time zone is that in?" — it looked as if the time was missed, and DC typed it again).
-    const askTz = 'Which time zone is the delivery time (' + String(message).trim().replace(/[.\s]+$/, '') + ') in — Pacific (PT), Mountain (MT), Central (CT) or Eastern (ET)? (The delivery address is on ' + where + ' time — reply "yes" if it\'s ' + where + '.)';
+    const whenShown = String(message).trim().replace(/[.\s]+$/, '').replace(/^at\s+/i, '') + (dateCarried ? ' on ' + new Date(dateCarried + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }) : '');
+    const askTz = 'Which time zone is the delivery time (' + whenShown + ') in — Pacific (PT), Mountain (MT), Central (CT) or Eastern (ET)? (The delivery address is on ' + where + ' time — reply "yes" if it\'s ' + where + '.)';
     return res.json({ text: askTz, response: askTz });
   }
   if (!hasTime) {
@@ -1460,6 +1475,22 @@ async function validateDeliveryTime(state, message, email, format, res) {
         console.log('[delivery-tz] zone correction "' + message.slice(0, 40) + '" -> windows on ' + lastDate + ' listed in ' + statedZone);
         const askZ = 'Sorry about that — here are the delivery windows on ' + lastDate + ' in ' + (ZONE_ABBR[statedZone] || statedZone) + ': ' + availZ.deliveryTimes.map(w => fmtWindowInZone(w.deliveryTime, lastDate, wz, statedZone)).join(', ') + '. Which one works for you?';
         return res.json({ text: askZ, response: askZ });
+      }
+    }
+    // A date with no time ("December 12th"): that day's delivery windows, and the date is kept for the time answer (Dec 10).
+    if (parsedResults.length && (parsedResults[0].start.isCertain('day') || parsedResults[0].start.isCertain('weekday'))) {
+      const pdD = parsedResults[0].start.date();
+      const dD = pdD.getFullYear() + '-' + String(pdD.getMonth() + 1).padStart(2, '0') + '-' + String(pdD.getDate()).padStart(2, '0');
+      const estD = (() => { try { return (JSON.parse(state.lastLineItems || '[]').find(li => li.establishmentId) || {}).establishmentId || ''; } catch (e) { return ''; } })();
+      const labelD = new Date(dD + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+      const availD = estD ? await checkDeliveryAvailability(estD, dD) : null;
+      if (availD && Array.isArray(availD.deliveryTimes)) {
+        if (!availD.deliveryTimes.length) { const askN = 'Looks like there\'s no delivery availability on ' + labelD + ' for this store. Could you try a different date?'; return res.json({ text: askN, response: askN }); }
+        state.orderData.windowsDate = dD; saveFlowState();
+        const wzD = WINDOWS_ARE_STORE_LOCAL ? storeZone : 'America/New_York';
+        console.log('[delivery] date only "' + message.slice(0, 40) + '" -> ' + dD + ' — its windows listed, the time asked');
+        const askD = 'What time on ' + labelD + '? The delivery windows that day: ' + availD.deliveryTimes.map(w => fmtWindowInZone(w.deliveryTime || w.displayTime, dD, wzD, custZone)).join(', ') + '.';
+        return res.json({ text: askD, response: askD });
       }
     }
     const ask = 'Could you give me a specific delivery date and time? (e.g. \"tomorrow at 5pm\" or \"August 5th at 2pm\")';
@@ -7662,6 +7693,13 @@ app.post('/chat', async (req, res) => {
           return res.json({ text: aC, response: aC });
         }
       }
+     } else if (!state.orderData.datetime_validated && !isInternalMsg) {
+      // Every later answer to the date / time question is read by the model too (Dec 10, DC on Slack: only the first answer was;
+      // "December 12th between 12-4p est" then went to the patterns alone and was re-asked four times).
+      const fkT = await readChatOrder(message);
+      const whenT = fkT ? chatOrderWhen(fkT) : '';
+      if (fkT && fkT.instructions) { const noteT = chatOrderNote(fkT); if (noteT) { setDriverNote(state.orderData, noteT); state.orderData.instructions_asked = true; } }
+      if (whenT) { console.log('[order] delivery time read by the model: ' + JSON.stringify(whenT) + ' (from ' + JSON.stringify(message.slice(0, 60)) + ')'); message = whenT; msgLower = message.toLowerCase(); }
      }
      if (!state.orderData.datetime_validated) {
       const askResp = await validateDeliveryTime(state, message, email, format, res);

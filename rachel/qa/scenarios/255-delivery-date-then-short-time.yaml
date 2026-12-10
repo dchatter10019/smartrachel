@@ -1,0 +1,26 @@
+name: delivery-date-then-short-time
+# Dec 10 (DC on Slack): "Delivery Window: Saturday, December 12th between 12-4p", then "December 12th between 12-4p est",
+# "December 12th", "dec 12th", "December 12th , 12-4p" — each got "Could you give me a specific delivery date and time?".
+# chrono reads no hour in "12p" / "12-4p" (now normalised, a format), only the first answer was read by the model (now every
+# answer), and a date alone now lists that day's windows and keeps the date for the time.
+tags: [ux]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "2 Lovell Lane, New Rochelle, NY 10804"
+  - send: "2 bottles of Tito's 750ml"
+  - send: "place the order"
+  - send: "Jordan Smith"
+  - send: "same"
+  - send: "646-555-0100"
+  - send: "December 12th"
+    expect:
+      contains: ["What time on Sat, Dec 12?", "delivery windows that day"]
+  - send: "12-4p"
+    expect:
+      contains: ["12pm on Sat, Dec 12"]
+      not_contains: ["Could you give me a specific delivery date and time"]
+  # no zone stated: asked (DC, Oct 5); "yes" = the address's zone, the time read on the date asked about
+  - send: "yes"
+    expect:
+      matches: "Dec 12[^\\n]*12:00 PM"

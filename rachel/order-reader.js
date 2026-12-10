@@ -23,7 +23,7 @@ Fields:
 - intent: what the NEW email asks, from: "place_order" (create / place / book the order, send the payment link — including "yes, go ahead" to Rachel's offer to place it), "provide_details" (only gives details Rachel asked for), "confirm_yes" (only says yes / that's right to Rachel's last question), "none" (anything else). intent_quote = the words.
 - contact: the CUSTOMER the order is for — name, email, phone ("First and last Name: Diana Maranzano", "Customer Name:\\nInge Pham", "the email is x@y.com"). Never the sender's signature when the sender is a colleague forwarding for someone.
 - on_site: an on-site / delivery contact or point of contact — name, phone ("*On-Site Contact:*\\n\\nDiana Maranzano | 212-288-3500", "Main POC is Mara (862) 252-5077").
-- delivery: date (as written: "Saturday 11/14", "tomorrow", "Nov 19"), start_time (the START of the time or window as written: "1-3pm" -> "1pm", "2:30 PM"), zone (as written: "ET", "Pacific"). "now", "asap", "today" alone as urgency, and an email's sent date ("Date: ...", "On ... wrote:") are NOT a delivery date or time.
+- delivery: date (as written: "Saturday 11/14", "tomorrow", "Nov 19"), start_time (the START of the time or window, WITH its am / pm: "1-3pm" -> "1pm", "12-4p" -> "12pm", "11-2p" -> "11am", "10-12p" -> "10am", "2:30 PM"; a range's am / pm written once after the end applies to the start too unless that makes the start later than the end), zone (as written: "ET", "Pacific"). "now", "asap", "today" alone as urgency, and an email's sent date ("Date: ...", "On ... wrote:") are NOT a delivery date or time.
 - instructions: the driver's note only ("Deliver to the 3rd floor", "use the loading dock") — not contact names/phones, not item lists.
 - not_customer: names the customer says are NOT the customer ("Mara is not the customer").
 - company: the company / organization the order is for, only when the customer states it ("Company: Salesforce", "this order is for Google", "Acme Corp's holiday party"). Never Bevvi or a store, never read from an email address or web domain, never guessed.
@@ -149,7 +149,7 @@ function check(rd, ctx = {}) {
     if (r) { const t0 = CTD.wallNow(ctx.zone, ctx.now || new Date()); t0.setHours(0, 0, 0, 0); if (r.start.date().getTime() < t0.getTime()) return 'before today'; }
     return '';
   });
-  take('time', d.start_time, (v) => (NOT_TIME.test(v) ? '"' + v + '" is not a delivery time' : /\d/.test(v) || /\bnoon\b/i.test(v) ? '' : 'not a time'));
+  take('time', d.start_time, (v) => (NOT_TIME.test(v) ? '"' + v + '" is not a delivery time' : /\d/.test(v) || /\bnoon\b/i.test(v) ? '' : 'not a time'), (v) => v.replace(/^(\d{1,2}(?::\d{2})?)\s*([ap])\.?$/i, '$1$2m'));   // "12p" -> "12pm" (Dec 10: chrono reads no hour in "12p")
   take('zone', d.zone, (v) => (ctx.zoneOf && !ctx.zoneOf(v) ? 'not a time zone' : ''));
   take('instructions', rd.instructions, (v) => (v.length > 600 ? 'too long for a driver note' : PHONE.test(v) && v.replace(PHONE, '').trim().length < 8 ? 'only a phone number' : ''));
   // the company the order is for (createCorpOrder customerData.companyName; DC, Dec 10): only as the customer wrote it
