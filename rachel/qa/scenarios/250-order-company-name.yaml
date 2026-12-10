@@ -1,0 +1,24 @@
+name: order-company-name
+# Dec 10 (DC): createCorpOrder gets customerData.companyName when — and only when — the customer states the company.
+# The order reader (order-reader.js company) reads it from the checkout details; the summary shows it; place_order sends it
+# (store-agent shopping-agent.js; QA dry run logs it). Chat path here; email uses the same reader (server.js email-order).
+tags: [ux]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "1095 6th Ave, New York, NY 10036"
+  - send: "2 bottles of Tito's 750ml"
+    expect:
+      contains: ["Tito"]
+  - send: "place the order"
+  - send: "Jordan Smith. Company: Acme Corp"
+  - send: "same"
+  - send: "646-555-0100"
+  - send: "tomorrow at 3 pm ET"
+  - send: "leave with the front desk"
+  - send: "5%"
+    expect:
+      contains: ["Company: Acme Corp", "For: Jordan Smith |"]
+  - send: "yes"
+    expect:
+      log_contains: ['company "Acme Corp"', "deliveryDateTimeToDisplay \"", "PM ET"]

@@ -890,6 +890,11 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           // may drop or change it (it used to be told never to show $0). Enforce it here.
           if (saInput.intent === 'place_order') {
             try { const sys = JSON.parse(customerMessage); if (sys && sys._system === 'place_order' && typeof sys.tip_amount === 'number') { console.log('[ShoppingAgent] place_order tip_amount ' + sys.tip_amount + ' from the approved summary' + (saInput.tip_amount !== sys.tip_amount ? ' (LLM passed ' + saInput.tip_amount + ')' : '')); saInput.tip_amount = sys.tip_amount; } } catch (e) {}
+            // The delivery date + window as the customer approved it in the summary -> createCorpOrder deliveryDateTimeToDisplay (DC, Dec 10).
+            try { const sys4 = JSON.parse(customerMessage); if (sys4 && sys4._system === 'place_order' && sys4.delivery_window) saInput.delivery_display = String(sys4.delivery_window); } catch (e) {}
+            // The company only as the customer stated it (server's place_order message; customerData.companyName, DC Dec 10) —
+            // never one the model supplies.
+            try { const sys3 = JSON.parse(customerMessage); if (sys3 && sys3._system === 'place_order') { const cS = String(sys3.company_name || '').trim(); if ((saInput.company_name || '') !== cS) console.log('[ShoppingAgent] place_order company ' + (cS ? JSON.stringify(cS) + ' from the order details' : 'left off — the customer gave none') + (saInput.company_name ? ' (LLM passed ' + JSON.stringify(saInput.company_name) + ')' : '')); if (cS) saInput.company_name = cS; else delete saInput.company_name; } } catch (e) {}
             // The delivery charge / service % the customer approved in the summary (server.js orderFeesFor; DC, Nov 10).
             try { const sys2 = JSON.parse(customerMessage); if (sys2 && sys2._system === 'place_order') { for (const k of ['delivery_charge', 'service_charge_pct']) if (typeof sys2[k] === 'number') { if (saInput[k] !== sys2[k]) console.log('[ShoppingAgent] place_order ' + k + ' ' + sys2[k] + ' from the approved summary' + (saInput[k] != null ? ' (LLM passed ' + saInput[k] + ')' : '')); saInput[k] = sys2[k]; } } } catch (e) {}
           }

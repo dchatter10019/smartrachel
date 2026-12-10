@@ -1,0 +1,13 @@
+name: email-order-company-name
+fresh: true
+tags: [email]
+# Dec 10 (DC): the email order path sends createCorpOrder customerData.companyName when the customer states the company
+# (order reader company) and deliveryDateTimeToDisplay = the delivery date + window confirmed back (od.delivery_label).
+format: plain
+context: {email_subject: "Drinks order", user_name: "QA Tester"}
+turns:
+  - send: "Hi,\r\n\r\nPlease send a quote for the items below.\r\n\r\nI am 21 years old. Deliver to 100 Federal Street, Floor 6\r\nBoston, MA 02110\r\n\r\n2 x Bud Light (30 cans per case)\r\n\r\nThanks!"
+  - send: "Please create the order and send me the payment link.\r\n\r\nName: Jane Roe\r\nEmail: jane.roe@example.com\r\nPhone: 617-555-0142\r\nCompany: Acme Test Co\r\nDelivery: next Tuesday at 2pm Eastern\r\n\r\nThanks,\r\nQA"
+    expect:
+      contains: ["QA_DRY_RUN"]
+      log_contains: ['company "Acme Test Co"', 'deliveryDateTimeToDisplay "Tue']

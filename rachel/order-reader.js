@@ -26,6 +26,7 @@ Fields:
 - delivery: date (as written: "Saturday 11/14", "tomorrow", "Nov 19"), start_time (the START of the time or window as written: "1-3pm" -> "1pm", "2:30 PM"), zone (as written: "ET", "Pacific"). "now", "asap", "today" alone as urgency, and an email's sent date ("Date: ...", "On ... wrote:") are NOT a delivery date or time.
 - instructions: the driver's note only ("Deliver to the 3rd floor", "use the loading dock") — not contact names/phones, not item lists.
 - not_customer: names the customer says are NOT the customer ("Mara is not the customer").
+- company: the company / organization the order is for, only when the customer states it ("Company: Salesforce", "this order is for Google", "Acme Corp's holiday party"). Never Bevvi or a store, never read from an email address or web domain, never guessed.
 Answer by calling the order_form tool once.`;
 
 const VAL = { type: 'object', properties: { value: { type: 'string' }, from: { type: 'string', enum: ['new', 'earlier'] }, quote: { type: 'string' } }, required: ['value', 'from', 'quote'] };
@@ -35,6 +36,7 @@ const TOOL = { name: 'order_form', description: 'The order details the emails st
   on_site: { type: 'object', properties: { name: VAL, phone: VAL } },
   delivery: { type: 'object', properties: { date: VAL, start_time: VAL, zone: VAL } },
   instructions: VAL,
+  company: VAL,
   not_customer: { type: 'array', items: { type: 'string' } } }, required: ['intent'] } };
 
 // The customer's words only: quoted history ("> ..."), "On ... wrote:" tails and forwarded copies of Rachel's own email go.
@@ -150,6 +152,8 @@ function check(rd, ctx = {}) {
   take('time', d.start_time, (v) => (NOT_TIME.test(v) ? '"' + v + '" is not a delivery time' : /\d/.test(v) || /\bnoon\b/i.test(v) ? '' : 'not a time'));
   take('zone', d.zone, (v) => (ctx.zoneOf && !ctx.zoneOf(v) ? 'not a time zone' : ''));
   take('instructions', rd.instructions, (v) => (v.length > 600 ? 'too long for a driver note' : PHONE.test(v) && v.replace(PHONE, '').trim().length < 8 ? 'only a phone number' : ''));
+  // the company the order is for (createCorpOrder customerData.companyName; DC, Dec 10): only as the customer wrote it
+  take('company', rd.company, (v, r) => (/bevvi/i.test(v) ? 'Bevvi is never the customer\'s company' : /@|\bhttps?:|\.(?:com|net|org|io)\b/i.test(String(r.quote)) ? 'read from an email address / domain' : v.length > 80 ? 'too long for a company name' : ''));
   // a time with no date in the new email: its own "today" / "tomorrow" (the model leaves "today" out — "today 2pm ET")
   if (out.fields.new.time && !out.fields.new.date) { const m = String(ctx.newText || '').match(/\b(today|tomorrow|tonight)\b/i); if (m) out.fields.new.date = { value: m[1].toLowerCase() === 'tonight' ? 'today' : m[1].toLowerCase(), quote: m[1] }; }
   out.notCustomer = (rd.not_customer || []).map(n => String(n || '').trim()).filter(n => n && newF.includes(fold(n)));

@@ -1343,6 +1343,7 @@ function renderOrderSummary(state, email, format, res) {
         (multiLines ? multiLines.join('\n') : productName + ' x' + qty + ' — $' + unitPrice.toFixed(2) + ' ea = $' + productTotal.toFixed(2)) + '\n' +
         'For: ' + (state.orderData.name || '') + (state.orderData.phone ? ' | ' + state.orderData.phone : '') + '\n' +
         'Recipient email: ' + (state.orderData.email || email || '') + '\n' +
+        (state.orderData.company_name ? 'Company: ' + state.orderData.company_name + '\n' : '') +
         'Delivery to: ' + state.address + '\n' +
         'Delivery: ' + (state.orderData.delivery_date_label ? state.orderData.delivery_date_label + ', ' : '') + (state.orderData.delivery_window_display || state.orderData.delivery_datetime) + '\n' +
         (state.orderData.delivery_instructions ? 'Delivery instructions: ' + state.orderData.delivery_instructions + '\n' : '') + '\n' +
@@ -5635,6 +5636,8 @@ app.post('/chat', async (req, res) => {
           x.name = '';
         }
         for (const k of ['name', 'email', 'phone', 'instructions']) if (x[k]) od[k] = x[k];
+        // The company the order is for, only when the customer states it in the thread (customerData.companyName; DC, Dec 10).
+        { const cR = orC && (orC.fields.new.company || orC.fields.earlier.company); if (cR && cR.value !== od.company_name) { od.company_name = cR.value; console.log('[email-order] company read by the model: ' + JSON.stringify(cR.value)); } }
         if (x.tip) od.tip = x.tip;
         if (x.source) od.source = x.source;
         if (x.link_to && x.link_to.length) od.link_to = [...new Set((od.link_to || []).concat(x.link_to).map(EO.fixAddr))];
@@ -5790,6 +5793,8 @@ app.post('/chat', async (req, res) => {
             customer: { firstName: nm[0], lastName: nm.slice(1).join(' '), email: od.email, phone: od.phone, address: state.address, zipcode: state.zip },
             account_email: email, email, tip_amount: tipAmt, delivery_charge: OFe.delivery, service_charge_pct: OFe.servicePct,
             delivery_datetime: od.delivery_iso || od.delivery_window, delivery_instructions: od.instructions || '',
+            company_name: od.company_name || '',   // only when the customer stated it (customerData.companyName)
+            delivery_display: od.delivery_label || '',   // createCorpOrder deliveryDateTimeToDisplay (DC, Dec 10)
             zip: state.zip, dry_run: isQA });
         } catch (e) { r = { success: false, error: e.message }; }
         if (!r || !r.success) {
@@ -7055,6 +7060,13 @@ app.post('/chat', async (req, res) => {
         return res.json({ text: rD, response: rD });
       } catch (e) { console.log('[add-item] error, falling through:', e.message); }
     }
+    // The company the order is for, at ANY checkout step (createCorpOrder customerData.companyName; DC, Dec 10): the fact reader's
+    // reading of this message (client — memoized, already read for this turn); nothing stated = no company on the order.
+    if (state.orderStep && state.orderData && !/^__/.test(message)) {
+      const fCo = (await FR.factsFor(message, { qa: isQA }).catch(() => null)) || {};
+      const co = String(fCo.client || '').trim();
+      if (co && !/bevvi/i.test(co) && co !== state.orderData.company_name) { state.orderData.company_name = co; console.log('[order] company read by the model: ' + JSON.stringify(co) + ' (step ' + state.orderStep + ')'); saveFlowState(); }
+    }
     // change_instructions outside confirm: update the saved instructions (used at the next
     // summary) in one step, from the classifier's extracted ref.
     // Only with delivery-instruction words in the message. Real bug (Sep 29 QA, swap-to-category-and-brands):
@@ -7319,6 +7331,8 @@ app.post('/chat', async (req, res) => {
         if (!rd) return null;
         const ck = OR.check(rd, { newText: text, earlierTexts: [], staffNames: [], rachelTexts: (lastRepliesBySession[sessionKey] || []).slice(-3), zoneOf: z => explicitZoneIn(z) || zoneStatedIn(z), zone: state.custZone || zoneForAddress(state.address) });
         console.log('[order-reader] chat checkout: ' + JSON.stringify(Object.fromEntries(Object.entries(ck.fields.new).map(([k, v]) => [k, v.value]))) + (ck.rejected.length ? ' | DROPPED ' + JSON.stringify(ck.rejected) : ''));
+        // The company the order is for, when the customer states it (createCorpOrder customerData.companyName; DC, Dec 10).
+        if (ck.fields.new.company && state.orderData) { state.orderData.company_name = ck.fields.new.company.value; console.log('[order] company read by the model: ' + JSON.stringify(state.orderData.company_name)); }
         return ck.fields.new;
       } catch (e) { console.log('[order-reader] chat checkout error (' + e.message + ') — the patterns decide'); return null; }
     }
@@ -7462,7 +7476,12 @@ app.post('/chat', async (req, res) => {
       const t = message.trim();
       const ph = t.match(/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}/);
       if (ph) { state.orderData.phone = ph[0].replace(/\D/g, ''); }
-      const nameOnly = ph ? t.replace(ph[0], '').replace(/[,;]+/g, ' ').trim() : t;
+      let nameOnly = ph ? t.replace(ph[0], '').replace(/[,;]+/g, ' ').trim() : t;
+      // The model reads the name (rule 11): "Jordan Smith. Company: Acme Corp" saved the whole line as the name (Dec 10, staging).
+      // The fact reader's contact name, when it is in the message, is the name; the rest (company, phone) is read on its own.
+      { const fN = String((((await FR.factsFor(t, { qa: isQA }).catch(() => null)) || {}).contact || {}).name || '').trim();
+        if (fN && !/[@\d]/.test(fN) && t.toLowerCase().includes(fN.toLowerCase())) { if (fN !== nameOnly) console.log('[order] name read by the model: ' + JSON.stringify(fN) + ' (the message: ' + JSON.stringify(nameOnly.slice(0, 60)) + ')'); nameOnly = fN; }
+        else if (fN) console.log('[order] the model\'s name ' + JSON.stringify(fN) + ' NOT used — not in the message'); }
       if (!state.orderData.name && nameOnly) state.orderData.name = nameOnly;
       else if (state.orderData.namePrefilled && nameOnly) {   // "I'll put the order under X" was stated with this ask
         const fix = contacts.nameCorrection(nameOnly);
@@ -7991,6 +8010,7 @@ app.post('/chat', async (req, res) => {
           // quoted it in the "order placed" reply (Oct 5, DC: "2:00 PM - 3:00 PM EST" for a Pacific window).
           delivery_window: [od.delivery_date_label, od.delivery_window_display].filter(Boolean).join(', ') || od.delivery_datetime,
           delivery_instructions: od.delivery_instructions || '',
+          company_name: od.company_name || '',   // only when the customer stated it (customerData.companyName; enforced in rachel.js)
           zip: state.zip,
           // The exact figures the customer just approved in the summary. The post-order
           // confirmation must quote THESE — the createCorpOrder response carries no tip

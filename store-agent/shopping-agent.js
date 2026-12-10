@@ -1680,7 +1680,7 @@ async function executeTool(name, input) {
     } catch (e) { console.error('[place_order] line merge failed — sending lines as given:', e.message); }
   }
   if (name === 'place_order' && input.dry_run) {
-    console.log('[QA] place_order dry run — no createCorpOrder call | fees: delivery_charge ' + JSON.stringify(input.delivery_charge) + ', service_charge_pct ' + JSON.stringify(input.service_charge_pct) + ', tip_amount ' + JSON.stringify(input.tip_amount));
+    console.log('[QA] place_order dry run — no createCorpOrder call | fees: delivery_charge ' + JSON.stringify(input.delivery_charge) + ', service_charge_pct ' + JSON.stringify(input.service_charge_pct) + ', tip_amount ' + JSON.stringify(input.tip_amount) + ' | company ' + JSON.stringify(input.company_name || '(none — no companyName sent)') + ' | deliveryDateTimeToDisplay ' + JSON.stringify(input.delivery_display || ''));
     const oid = 'QA-DRY-RUN-' + Date.now();
     return { success: true, dry_run: true, order_id: oid, order_number: oid, payment_url: 'https://corporate.getbevvi.com/direct-checkout?token=QA_DRY_RUN', message: 'Simulated order (QA)' };
   }
@@ -1767,13 +1767,15 @@ async function executeTool(name, input) {
         },
         tipAmt, tipPct, serviceChargeAmt, serviceChargePct, deliveryCharge,
         deliveryDateTime:     input.delivery_datetime || '',
-        deliveryInstructions: diClean.text
+        deliveryInstructions: diClean.text,
+        // The delivery date and time as the customer approved it ("Tue, Dec 15, 3:00 PM - 4:00 PM ET"; DC, Dec 10).
+        deliveryDateTimeToDisplay: String(input.delivery_display || '').trim()
       };
-      // The company (DC, Oct 28: "The company name field is Google, not the delivery instruction"). Sent on the API field
-      // named in BEVVI_ORDER_COMPANY_FIELD (e.g. "customerData.companyName") once Bevvi confirms which field createCorpOrder
-      // reads; until then it is only logged ([place_order] company), never put in the driver's note.
+      // The company (DC, Oct 28: "The company name field is Google, not the delivery instruction"). Sent as
+      // customerData.companyName (DC, Dec 10) — only when the customer gave one; no company = no field at all.
+      // BEVVI_ORDER_COMPANY_FIELD overrides the field name. Never put in the driver's note.
       if (companyName) {
-        const cf = String(process.env.BEVVI_ORDER_COMPANY_FIELD || '').trim();
+        const cf = String(process.env.BEVVI_ORDER_COMPANY_FIELD || 'customerData.companyName').trim();   // DC, Dec 10: customerData.companyName
         if (/^customerData\.\w+$/.test(cf)) body.customerData[cf.split('.')[1]] = companyName;
         else if (/^\w+$/.test(cf)) body[cf] = companyName;
         console.log('[place_order] company ' + JSON.stringify(companyName) + (cf ? ' -> API field ' + cf : ' — no API company field configured (BEVVI_ORDER_COMPANY_FIELD), logged only'));

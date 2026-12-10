@@ -1,0 +1,22 @@
+name: order-no-company-name
+# Dec 10 (DC): no company stated -> no customerData.companyName on createCorpOrder (QA dry run logs "(none ...)").
+tags: [ux]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "1095 6th Ave, New York, NY 10036"
+  - send: "2 bottles of Tito's 750ml"
+    expect:
+      contains: ["Tito"]
+  - send: "place the order"
+  - send: "Jordan Smith"
+  - send: "same"
+  - send: "646-555-0100"
+  - send: "tomorrow at 3 pm ET"
+  - send: "leave with the front desk"
+  - send: "5%"
+    expect:
+      not_contains: ["Company:"]
+  - send: "yes"
+    expect:
+      log_contains: ['company "(none — no companyName sent)"', "deliveryDateTimeToDisplay \"", "PM ET"]

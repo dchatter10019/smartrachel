@@ -779,6 +779,7 @@ async function runTool(name, input, callerEmail, apiKey, mcpSession) {
       line_items: JSON.stringify(pr.line_items), zip: input.zip,
       customer: { firstName: input.first_name, lastName: input.last_name, email: customerEmail, phone: input.phone, address: input.address, zipcode: input.zip },
       tip_amount: pr.totals.tip, delivery_charge: pr.totals.estimated_delivery, service_charge_pct: pr.totals.service_percent, delivery_datetime: pr.delivery.iso || pr.delivery.raw, delivery_instructions: di.text, company_name: company,
+      delivery_display: [pr.delivery.date, pr.delivery.window].filter(Boolean).join(', '),   // createCorpOrder deliveryDateTimeToDisplay (DC, Dec 10)
       account_email: callerEmail, email: callerEmail
     };
     const summary = {

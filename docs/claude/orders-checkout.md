@@ -136,3 +136,15 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   rachel_chat). Not at the ready step (a later "deliver to KTEB" goes to the model). Scenarios 217-219, qa/unit/airport-address.test.js.
   Every address question now says so (DC: "in slack, can you add that it can also take a Aiport code + FBO"): "(street, city, state,
   and zip — or an airport code + FBO, e.g. Atlantic Aviation KTEB)", all 10 address prompts in server.js, every channel.
+
+## createCorpOrder: companyName + deliveryDateTimeToDisplay (Dec 10, DC)
+- customerData.companyName: sent ONLY when the customer states the company; no company = no field. Read by the model:
+  the fact reader's `client` at any checkout step (server.js, before the checkout handlers), the order reader's `company`
+  (chat "Ordering as..." / details steps and email orders), a "Company: X" line in the driver note (setDriverNote) or a
+  company in front of the street (shopping-agent). The order summary shows "Company: X". rachel.js puts the server's value
+  on place_order and drops any company the LLM adds. BEVVI_ORDER_COMPANY_FIELD (unset) can rename the field.
+- deliveryDateTimeToDisplay: the delivery date + window as approved, e.g. "Tue, Dec 15, 3:00 PM - 4:00 PM ET" (chat:
+  delivery_window of the place_order message; email: od.delivery_label; connector: order-preview date + window).
+- QA dry run logs both: `[QA] place_order dry run ... | company "..." | deliveryDateTimeToDisplay "..."`.
+  Scenarios 250 / 251 (chat), 252 (email); connector: ops/tests/mcp_connector_test.py.
+- The name step now takes the fact reader's contact name ("Jordan Smith. Company: Acme Corp" was saved whole as the name).
