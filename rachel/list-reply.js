@@ -50,7 +50,14 @@ function compose({ items, unmatched, llmText, codeNote }) {
   const un = [...new Set((unmatched || []).map(clean).filter(Boolean))];
   const named = un.filter(isNamed), generic = un.filter(n => !isNamed(n));
   // Option lists about a NAMED unavailable product (its other sizes) are dropped: the CTA names one substitute.
-  const blocks = pickBlocks(llmText).filter(b => !named.some(n => { const bw = brandWords(n).slice(0, 2); const bt = ' ' + norm(b.intro + ' ' + b.lines.join(' ')).replace(/[^a-z0-9']+/g, ' ') + ' '; return bw.every(w => bt.includes(' ' + w + ' ')); }));
+  // A numbered list that only repeats the basket's own lines is not options (Dec 10, DC's 1 L list on Slack: the model
+  // re-listed the 6 basket bottles as "*SPIRITS* 1. ... 6." and the reply ended "Which one would you like?").
+  const nmB = x => norm(String(x || '').replace(/\*/g, '')).replace(/[^a-z0-9]+/g, ' ').trim();
+  const basketNames = items.map(li => nmB(String(li.name || '').replace(/\s+-\s+[\d.]+\s*(?:ml|l|oz)\b.*$/i, ''))).filter(n => n.length >= 4);
+  const restates = b => b.lines.length >= 2 && b.lines.every(l => basketNames.some(n => nmB(l).includes(n)));
+  const allBlocks = pickBlocks(llmText), restated = allBlocks.filter(restates);
+  if (restated.length) console.log('[list-reply] dropped ' + restated.length + ' numbered list(s) that only repeat the basket lines');
+  const blocks = allBlocks.filter(b => !restates(b)).filter(b => !named.some(n => { const bw = brandWords(n).slice(0, 2); const bt = ' ' + norm(b.intro + ' ' + b.lines.join(' ')).replace(/[^a-z0-9']+/g, ' ') + ' '; return bw.every(w => bt.includes(' ' + w + ' ')); }));
   let text = (lines.length ? 'Here\'s your list:\n\n' + lines.join('\n') + '\n\nProduct total: ' + money(total) : '');
   // Never a silent substitution (Sep 29, Sean's quote): every line that isn't exactly what was asked says so,
   // with the reason the builder recorded (functions.js buildPackage -> line.match).
@@ -92,7 +99,7 @@ function compose({ items, unmatched, llmText, codeNote }) {
   const log = '[list-reply] composed in code: ' + items.length + ' line(s), total ' + money(total) +
     (named.length ? ', unavailable named: ' + JSON.stringify(named) : '') + (generic.length ? ', unmatched generic: ' + JSON.stringify(generic) : '') +
     (inexact.length ? ', ' + inexact.length + ' not-exact line(s) shown with reasons' : '') +
-    ', ' + blocks.length + ' LLM option list(s) kept' + (pickBlocks(llmText).length > blocks.length ? ', ' + (pickBlocks(llmText).length - blocks.length) + ' dropped (sizes of a named unavailable product)' : '');
+    ', ' + blocks.length + ' LLM option list(s) kept' + (allBlocks.length - restated.length > blocks.length ? ', ' + (allBlocks.length - restated.length - blocks.length) + ' dropped (sizes of a named unavailable product)' : '');
   return { text: text.trim(), named, generic, blocks, inexact, log };
 }
 const displayAsked = a => require('./product-match.js').displayName(a) || String(a || '');

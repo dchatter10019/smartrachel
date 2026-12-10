@@ -430,3 +430,13 @@ and the CTA check counted place_order as a yes to ANY offer -> "continuing as a 
 server.js: a place_order reading (without proposal) to basket.offer_proposal is not the offer taken; it routes as an order
 (log "an order, not the PDF; routed as an order"). Scenario 249-place-order-not-proposal (fixture salesforce-proposal-dec10.pdf).
 Also: 47-add-confirm-costly no longer pins Opus One 1.5 L $1,099.99 (gone from the NYC catalog; 750 mL $577.49 is offered).
+
+## Dec 10 — "Ketel One 1 x 1L btl" became 2 x 750 mL; swap lost the 1 L; basket re-listed as options (DC, Slack)
+1. original-compare.js parseRequest: a count x bottle size AFTER the name ("Ketel One 1 x 1L btl", "Lalo 2 x 1L btls") had no
+   count, so list-reconcile turned the model's correct qty 1 / 1L into an AMOUNT (1000 mL) -> size cover 2 x 750 mL; "I asked
+   for 1 L bottles" then resized at the same volume -> 2 x 1 L. Now read as N x <name> <size> (ml / L only; "24 x 12 oz" = pack).
+2. server.js add-item: a swap with no size stated keeps the replaced line's size (model's replace_named line); "how about
+   Martini Rossi" for the 1 L vermouth line was a 750 mL. Log "[add-item] swap keeps the replaced line's size".
+3. list-reply.js: a numbered list in the model's reply that only repeats the basket lines is dropped (was kept as options and
+   the reply ended "Which one would you like?").
+Scenario 253-count-x-size-list-and-swap-size (10804).

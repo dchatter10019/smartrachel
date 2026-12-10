@@ -1,0 +1,20 @@
+name: count-x-size-list-and-swap-size
+# Dec 10 (DC on Slack): "• _Ketel One 1 x 1L btl_" (count x size after the name) was read as 1 L of Ketel One -> 2 x 750 mL
+# ("[list-reconcile] ... is an amount (1000 mL)"), and "I asked for 1 L bottles" then made it 2 x 1 L. Now 1 x the 1 L.
+# The model re-listed the basket as numbered "options" ("Which one would you like?") — dropped (list-reply.js).
+# Then "how about Martini Rossi" for the 1 L sweet vermouth line came back 750 mL — a swap keeps the replaced line's size.
+tags: [ux]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "2 Lovell Lane, New Rochelle, NY 10804"
+  - send: "• _Ketel One 1 x 1L btl_\n• _Woodford Reserve 1 x 1L btl_\n• _Lalo 2 x 1L btls_\n• _Triple Sec 1 x 1L btl_\n• _Campari 1 x 1L btl_\n• _Sweet Vermouth 1 x 1L btl_"
+    expect:
+      matches: "1x Ketel One[^\\n]*1 L"
+      not_matches: "(?i)2x Ketel One|2x Woodford|2x Campari|Ketel One[^\\n]*750"
+      not_contains: ["Which one would you like"]
+      log_not_contains: ["is an amount (1000 mL)"]
+  - send: "can we do the Tribunal 1 L instead of the sweet vermouth"
+  - send: "how about Martini Rossi"
+    expect:
+      matches: "Martini[^\\n]*1 L"

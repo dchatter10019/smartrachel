@@ -84,6 +84,11 @@ function parseRequest(text, onHand) {
       // read as 1 L of bourbon -> 2 x 750 mL). The size is kept on the name.
       const qmS = part.match(/^\s*(\d{1,4})\s+(\d+(?:\.\d+)?\s*(?:ml|l|lt|oz))\s+(?:btls?|bts?|bottles?|cans?)\.?\s+(?:of\s+)?(?=[A-Za-z])/i);
       if (qmS) part = qmS[1] + ' x ' + part.slice(qmS[0].length) + ' ' + qmS[2].replace(/\s+/g, '');
+      // "Ketel One 1 x 1L btl" / "Lalo 2 x 1L btls" = 1 / 2 one-litre bottles: a count x a bottle size AFTER the name (Dec 10, DC on
+      // Slack: read as 1 L of Ketel One -> 2 x 750 mL, and "I asked for 1 L bottles" then gave 2 x 1 L). Mechanical: count + size
+      // format only. ml / L only — "Modelo 24 x 12 oz" stays a pack.
+      const qmA = part.match(/^(.*[A-Za-z].*?)\s+(\d{1,4})\s*[x×]\s*(\d+(?:\.\d+)?\s*(?:ml|l|lt|ltr|liters?|litres?))\b\.?\s*(?:btls?|bts?|bottles?)?\.?\s*$/i);
+      if (qmA) part = qmA[2] + ' x ' + qmA[1].trim() + ' ' + qmA[3].replace(/\s+/g, '');
       const qm = part.match(/^\s*(\d+)\s*[x×]\s*/i) || part.match(/^\s*(\d{1,4})\s+(?:btls?|bts?|bottles?|cans?|units?)\.?\s+(?:of\s+)?(?=[A-Za-z])/i);
       // A trailing count too: "Tito's 750ml x 2" (Oct 15 nightly: read as 750 mL of Tito's -> 1 bottle).
       // "Whispering Angel 750ml — qty 2" / "qty: 2" / "quantity 2" too (F-0098, Oct 28 claude.ai: the count stayed in the

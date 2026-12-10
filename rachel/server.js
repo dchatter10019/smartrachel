@@ -6869,6 +6869,21 @@ app.post('/chat', async (req, res) => {
           const bySize = prods.filter(pr => nz(pr.sizeStr || pr.size).indexOf(want) >= 0 || nz(pr.name).indexOf(want) >= 0);
           if (bySize.length) prods = bySize;
         }
+        // A swap with no size stated keeps the size of the line it replaces (Dec 10, DC on Slack: "how about Martini Rossi" for the
+        // 1 L Noilly Prat line came back 750 mL; "do they have the 1 L" was needed). The model reads which line is replaced
+        // (addIntentFor, replace_named); the size is the line's catalog size. None carried in that size = the usual pick.
+        if (!sizeM && prods.length > 1) {
+          let itS = []; try { itS = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
+          const intS = addIntentFor(itS), nkS = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+          const lnS = intS && intS.kind === 'replace_named' ? itS.find(x => nkS(x.name || x.label) === nkS(intS.line)) : null;
+          const szS = lnS ? (String(lnS.name || lnS.label || '').match(/(\d+(?:\.\d+)?)\s*(ml|l)\b(?!.*\d\s*(?:ml|l)\b)/i) || null) : null;
+          if (szS && !/^750ml$/i.test(szS[1] + szS[2])) {
+            const wantS = (szS[1] + szS[2]).toLowerCase(), nzS = x => String(x || '').toLowerCase().replace(/\s+/g, '');
+            const sameS = prods.filter(pr => nzS(pr.sizeStr || pr.size).indexOf(wantS) >= 0 || nzS(pr.name).indexOf(wantS) >= 0);
+            if (sameS.length) { prods = sameS; console.log('[add-item] swap keeps the replaced line\'s size ' + wantS + ' (' + JSON.stringify(lnS.name) + '): ' + sameS.length + ' option(s)'); }
+            else console.log('[add-item] swap: no ' + wantS + ' option for ' + JSON.stringify(clsRef) + ' — the usual pick (the replaced line was ' + wantS + ')');
+          }
+        }
         // The one product whose name carries every word the customer wrote IS the one asked for — added, never offered among
         // others (Dec 4, DC on Slack: "add 10 Kendall-Jackson Vintner’s Reserve Chardonnay" listed it with 5 other Chardonnays).
         let addExactFit = false;
