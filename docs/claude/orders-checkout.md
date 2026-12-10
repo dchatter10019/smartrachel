@@ -94,8 +94,7 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   (shopping-agent place_order, [place_order] delivery instructions cleaned) and in the connector's summary. Oct 28 claude.ai
   sent "Company: Google. Call Diana ... Replaces unpaid orders BEVVI-AI-INFO-..." and it reached the driver. The company:
   rachel_place_order company_name (or the removed "Company:" line) -> shopping-agent company_name -> the createCorpOrder field
-  named in env BEVVI_ORDER_COMPANY_FIELD ("customerData.companyName" or a top-level name) — UNSET until Bevvi confirms which
-  field the API reads, so for now it is only logged ([place_order] company ...). qa/unit/delivery-instructions.test.js.
+  customerData.companyName (DC, Dec 10; env BEVVI_ORDER_COMPANY_FIELD can rename it) — see "createCorpOrder: companyName" below. qa/unit/delivery-instructions.test.js.
   No name in front of the street on the order address either (address-extract.js stripLeadingName: leading comma parts
   dropped until the one with the street number; connector rachel_place_order + shopping-agent place_order, "[place_order]
   address: dropped ..."; a digit-free name becomes company_name). Oct 28: claude.ai then sent "Google, 1395 Charleston Rd".
