@@ -524,6 +524,23 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           }
           if (filled.length) console.log('[ShoppingAgent] filled missing params from persisted eventParams:', filled.join(', '));
         }
+        // "3 reds and 3 whites, all unique bottles" (Dec 10, DC on Slack: built 3x one Caymus + 3x one Gavi). The model reads the
+        // wish (fact reader distinct_bottles); the code splits each counted KIND line ("red wine" x3) into one line per bottle —
+        // buildPackage's DUPLICATE check then gives every line a different product. A named product line is never split.
+        if (saInput.intent === 'custom_list' && Array.isArray(saInput.named_products) && saInput.named_products.some(np => np && +np.qty > 1)) {
+          const distinct = await MF.flag('distinct bottles', customerMessage, 'distinct_bottles', () => false);
+          if (distinct) {
+            const KIND = /^\s*(?:(?:red|white|ros[eé]|sparkling|dry)\s+)?wines?\s*$|^\s*(?:vodka|gin|rum|tequila|bourbon|whiske?y|scotch|mezcal|brandy|cognac)\s*$/i;   // catalog kind names (functions.js GENERIC_LINE), not wording
+            const out = [], split = [];
+            for (const np of saInput.named_products) {
+              const q = parseInt(np && np.qty, 10) || 1;
+              if (q > 1 && q <= 24 && KIND.test(String(np.name || ''))) { for (let i = 0; i < q; i++) out.push(Object.assign({}, np, { qty: 1 })); split.push(np.name + ' x' + q); }
+              else out.push(np);
+            }
+            if (split.length) { saInput.named_products = out; console.log('[distinct] the customer wants every bottle different — split into one line per bottle: ' + split.join(', ')); }
+            else console.log('[distinct] the customer wants every bottle different — no counted kind line to split (named products kept)');
+          }
+        }
         // GENERIC EVENT LIST -> menu_build (rule 6; Nov 9, staging replay of DC's Claude Code brief "Open bar with mixed drinks
         // (spirits + mixers), beer, and wine for 15 people ... use Mi Campo for any tequila"): the LLM sometimes sent a
         // custom_list of category words ("Vodka", "Gin", "Rum", "Red Wine") plus cocktail ingredients nobody asked for

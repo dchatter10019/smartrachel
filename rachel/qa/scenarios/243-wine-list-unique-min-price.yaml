@@ -1,0 +1,18 @@
+name: wine-list-unique-min-price
+# Dec 10 (DC on Slack, 10036): "need 3 reds and 3 whites, all unique bottles. The total budget is 600 and the average bottle
+# price should not be less than $50" built 3x one Caymus + 3x La Scolca Gavi "White Label" $21.99. Two causes: the better-fit
+# retry for a generic "white wine" line inside a per-bottle price range searched "white" and took the $21.99 Gavi below the $50
+# floor; and "all unique bottles" was never read. Fix: the fact reader reads distinct_bottles, the code splits each counted
+# kind line into one line per bottle (buildPackage gives each a different product); a generic line in a price range skips the
+# retry, and a retry never brings in a bottle outside the range. Same /chat path on every channel.
+tags: [ux]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "1095 6th Ave, New York, NY 10036"
+  - send: "need 3 reds and 3 whites, all unique bottles. The total budget is 600 and the average bottle price should not be less than $50"
+    expect:
+      not_contains: ["La Scolca"]
+      not_matches: "^[2-9]x "
+      log_contains: ["[distinct] the customer wants every bottle different — split into one line per bottle"]
+      log_not_contains: ["better fit for \"white wine\" from \"white\"", "no other candidate, flagged", "same product on two lines merged"]

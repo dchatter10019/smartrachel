@@ -400,3 +400,14 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   headcounts, budgets and headings for months) is now LOGGED ONLY: "[instructions] UNADDRESSED by the reply (logged only, not
   shown)". The model is still told to handle every instruction. Scenario 239; 193 no longer accepts the note.
 
+- Dec 10 (DC on Slack, 10036), three fixes, scenarios 243-245:
+  1. "can you clear the cart" removed the lines one by one (edit reader) and kept eventParams, so the next "1 Scotch, 1 Bourbon
+     ... budget $800" was rebuilt from the old "3 reds + 3 whites" (PARAM-CHANGE OVERRIDE / "restored wine:red wine") and the
+     wines came back on every rebuild. server.js edit reader: every line removed = clearCart(); a whole category removed is
+     dropped from eventParams.named_products too ("[edit-reader] wine taken out of the basket — dropped from the event request").
+  2. "3 reds and 3 whites, all unique bottles ... not less than $50" -> 3x one Caymus + 3x Gavi $21.99. fact-reader
+     distinct_bottles (model) -> rachel.js "[distinct]" splits each counted kind line into one line per bottle; buildPackage:
+     a generic line in a per-bottle range skips the better-fit retry, a retry never leaves the range, and a DUPLICATE generic
+     line widens to its unbanded pool, then searches the colour's main grapes (drink-type.js type check, same range).
+  3. "i like all the bottles.. create a proposal" after Rachel listed picks -> PDF of the old 2-line basket (edit reader ops []).
+     edit-reader.js prompt: taking ALL listed products = add every one (replacing the lines they were picks for).

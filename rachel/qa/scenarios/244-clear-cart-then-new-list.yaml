@@ -1,0 +1,19 @@
+name: clear-cart-then-new-list
+# Dec 10 (DC on Slack, 10036): after a 6-wine basket, "can you clear the cart" removed the lines one by one (edit reader) but
+# kept eventParams, so "1 Scotch, 1 Bourbon, 1 Rum, 1 Vodka, 1 Tequila and Gin, the total budget is $800" was rebuilt from
+# the old "3 reds + 3 whites" request (PARAM-CHANGE OVERRIDE / "restored wine:red wine") — the wines came back on every rebuild.
+# Fix: every line removed = clearCart(); a whole category removed leaves the event request too. Same /chat path everywhere.
+tags: [ux]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "1095 6th Ave, New York, NY 10036"
+  - send: "3 red + 3 white wines, total budget $500"
+  - send: "can you clear the cart"
+    expect:
+      contains: ["empty"]
+      log_contains: ["[cart] cleared (every basket line removed by the edit reader)"]
+  - send: "can you create a basket of 1 Scotch, 1 Bourbon, 1 Rum, 1 Vodka, 1 Tequila and 1 Gin, the total budget is $800"
+    expect:
+      not_contains: ["Chardonnay", "Cabernet", "Pinot", "Sauvignon", "Gavi"]
+      log_not_contains: ["restored wine:", "PARAM-CHANGE OVERRIDE"]

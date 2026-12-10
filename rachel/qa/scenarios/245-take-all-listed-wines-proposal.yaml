@@ -1,0 +1,15 @@
+name: take-all-listed-wines-proposal
+# Dec 10 (DC on Slack, 10036): Rachel listed 3 reds + 3 whites as picks next to a 2-line basket; "i like all the bottles..
+# create a proposal" made the PDF from the old 2 lines (edit reader read no ops). Fix: the edit reader's prompt — taking all
+# the listed products = add every one (replacing the lines they were picks for). Same /chat path on every channel.
+tags: [ux]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "1095 6th Ave, New York, NY 10036"
+  - send: "3 red + 3 white wines, total budget $500"
+  - send: "show me 3 other red wine options over $50 a bottle"
+  - send: "i like all the bottles.. create a proposal"
+    expect:
+      log_contains: ["[edit-reader] APPLIED in code: [", "added"]
+      log_not_contains: ["[edit-reader] read: {\"ops\":[]"]

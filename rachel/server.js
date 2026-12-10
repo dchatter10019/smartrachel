@@ -5305,6 +5305,30 @@ app.post('/chat', async (req, res) => {
           if (done.some(d => /^added /.test(d)) && addsL.every(ad => { let itN = []; try { itN = JSON.parse(state.lastLineItems || '[]'); } catch (e) {} return RW2.fitting(itN, ad.want).length; })) rd.also = (rd.also || []).filter(a => a !== 'search');
           try { itR = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
         }
+        // Every line taken out = the cart is cleared, the same as clearCart() everywhere else (Dec 10, DC on Slack: "can you clear
+        // the cart" removed the 6 wines line by line, eventParams kept the "3 reds + 3 whites" request, and the next "1 Scotch, 1
+        // Bourbon ... budget $800" was rebuilt from it — the wines came back on every rebuild).
+        // A whole category taken out (the last wine line removed) leaves the event's named products too, so a later rebuild
+        // ("redo the basket with just the spirits") does not restore it (rachel.js "filled missing params ... restored wine").
+        if (removedR.length) {
+          let itNowC = []; try { itNowC = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
+          if (!itNowC.length) clearCart(state, email, format, 'every basket line removed by the edit reader');
+          else if (state.eventParams && state.eventParams.named_products) {
+            const catN = c => { c = String(c || '').toLowerCase(); return /spirit|liquor/.test(c) ? 'spirits' : /wine|champagne|sparkling/.test(c) ? 'wine' : /beer|seltzer|cider/.test(c) ? 'beer' : c; };
+            const left = new Set(itNowC.map(x => catN(x.category)));
+            const gone = [...new Set(removedR.map(x => catN(x.category)).filter(c => c && !left.has(c)))];
+            if (gone.length) {
+              try {
+                const np = JSON.parse(state.eventParams.named_products) || [];
+                const kept = np.filter(n => !gone.includes(catN(n.category)));
+                if (kept.length < np.length) {
+                  state.eventParams = Object.assign({}, state.eventParams, { named_products: JSON.stringify(kept) });
+                  console.log('[edit-reader] ' + gone.join(' + ') + ' taken out of the basket — dropped from the event request too (' + (np.length - kept.length) + ' named line(s)): a rebuild will not restore it');
+                }
+              } catch (e) { console.log('[edit-reader] event request not pruned: ' + e.message); }
+            }
+          }
+        }
         editReaderDone = done.length > 0;
         if (editReaderDone && state.pendingStock) { console.log('[edit-reader] held stock offer dropped — the basket was changed instead'); state.pendingStock = null; }
         console.log('[edit-reader] APPLIED in code: ' + JSON.stringify(done) + (failed.length ? ' | NOT done: ' + JSON.stringify(failed) : '') + ' | also: ' + JSON.stringify(rd.also));

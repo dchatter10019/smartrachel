@@ -1510,6 +1510,7 @@ async function buildPackage(iv) {
         var plain=found.filter(function(p){ return !FLAV.test(String(p.name||'')) || FLAV.test(String(np.name||'')); });
         if (plain.length) { if (plain.length<found.length) console.log('[buildPackage] generic '+JSON.stringify(np.name)+': dropped '+(found.length-plain.length)+' flavoured match(es)'); found=plain; }
       }
+      var foundWide=found.slice();   // before any price-band narrowing: a DUPLICATE generic line falls back to it (below)
       var tgtP=altRef0||0;   // an alternative: closest to the original's market price
       if (GENERIC_LINE.test(String(np.name||'')) && !plannedQty[n].mod && genTarget[catN] && !capMin && !capMax) {
         tgtP=genTarget[catN];
@@ -1597,8 +1598,11 @@ async function buildPackage(iv) {
       // A generic line with a budget target ("white wine" x3 on a $500 list) is a KIND, already type-checked above: the
       // retry searched the bare word "white" and took La Scolca Gavi "White Label" ($21.99) over a $63 / $77 target because
       // its name has the word — so a $500 and a $600 build came back identical (Dec 9, DC on Slack, 10010).
-      var genTargeted = !!(tgtP && !altRef0);   // tgtP here is the budget or mid-price target of a generic line (set above); no new wording read
-      if (genTargeted && PM.verdict(reqForFit,best).kind!=='exact') console.log('[buildPackage] better-fit retry skipped for '+JSON.stringify(np.name)+' — a generic line keeps its $'+tgtP.toFixed(2)+' price target ('+best.name+' $'+best.price+')');
+      // The same for a generic line inside a per-bottle price range ("white wine" x3, wine $50+): the retry took the $21.99
+      // Gavi "White Label" below the customer's $50 floor (Dec 10, DC on Slack, 10036) — a price range keeps the line too.
+      var genCapped = !!(!altRef0 && (capMin||capMax) && GENERIC_LINE.test(npBare));
+      var genTargeted = !!(tgtP && !altRef0) || genCapped;   // tgtP here is the budget or mid-price target of a generic line (set above); no new wording read
+      if (genTargeted && PM.verdict(reqForFit,best).kind!=='exact') console.log('[buildPackage] better-fit retry skipped for '+JSON.stringify(np.name)+' — a generic line keeps its '+(genCapped&&!tgtP?'$'+(capMin||0)+'-$'+(capMax||'any')+' bottle price range':'$'+tgtP.toFixed(2)+' price target')+' ('+best.name+' $'+best.price+')');
       if (PM.verdict(reqForFit,best).kind!=='exact' && !altRef0 && !np._miCampo && !genTargeted) {
         var sk=PM.searchKey(reqForFit);
         if (sk && sk!==String(np.name).toLowerCase()) {
@@ -1612,6 +1616,8 @@ async function buildPackage(iv) {
             var szR=(String(np.name||'').match(/\b\d+(?:\.\d+)?\s*(?:ml|l|oz)\b/i)||[''])[0].toLowerCase().replace(/\s+/g,'');
             var szOk=function(p){return !szR||productHasSize(p,szR);};
             if (szR && szOk(best)) { var sized=more.filter(szOk); if (sized.length<more.length) console.log('[buildPackage] better-fit retry for '+JSON.stringify(np.name)+': '+(more.length-sized.length)+' candidate(s) of another size skipped'); more=sized; }
+            // a retry never brings in a bottle outside the customer's per-bottle price range (the first pick kept it)
+            if ((capMin||capMax) && !capMiss) { var inCap=more.filter(function(p){return p.price>=(capMin||0)&&p.price<=(capMax||999999);}); if (inCap.length<more.length) console.log('[buildPackage] better-fit retry for '+JSON.stringify(np.name)+': '+(more.length-inCap.length)+' candidate(s) outside the $'+(capMin||0)+'-$'+(capMax||'any')+' bottle price range skipped'); more=inCap; }
             if (more.length && PM.fit(reqForFit,more[0]).score>fb0) { console.log('[buildPackage] better fit for '+JSON.stringify(np.name)+' from "'+sk+'": '+more[0].name+' (was '+best.name+')'); found=more.concat(found); best=more[0]; }
           }
         }
@@ -1659,6 +1665,28 @@ async function buildPackage(iv) {
       var dupOf=lineItems.find(function(li){return li.product_id&&li.product_id===best.product_id;});
       if (dupOf) {
         var nxt=found.find(function(p){return p.product_id!==best.product_id&&!lineItems.some(function(li){return li.product_id===p.product_id;});});
+        // A generic kind line ("white wine" x1, split for "all unique bottles") whose price band holds only products already
+        // used: the next unused product of the same kind and price range, closest to this line's own pick (Dec 10, DC on Slack:
+        // the 3rd white came back as a 2nd Far Niente, merged into 2x).
+        if (!nxt && GENERIC_LINE.test(npBare)) {
+          var unusedW=foundWide.filter(function(p){return p.product_id&&p.product_id!==best.product_id&&!lineItems.some(function(li){return li.product_id===p.product_id;})
+            &&!(catN==='wine'&&!/ros[eé]|blush/i.test(String(np.name||''))&&/ros[eé]|blush/i.test(String(p.name||'')))&&!/\b(?:187|200|375|500)\s*ml\b/i.test(String(p.sizeStr||'')+' '+String(p.name||''));});
+          unusedW.sort(function(a,b){return Math.abs(a.price-best.price)-Math.abs(b.price-best.price);});
+          if (unusedW.length) { nxt=unusedW[0]; console.log('[buildPackage] DUPLICATE: '+JSON.stringify(np.name)+' — its price band had only products already used; widened to '+foundWide.length+' of the same kind'); }
+          // Still none (a bare "white wine" search finds few bottles by that NAME): the main grapes of that colour, the same
+          // type check (drink-type.js) and the customer's per-bottle range.
+          var wKind=catN==='wine'?((/\bred\b/i.test(npBare)&&'red')||(/\bwhite\b/i.test(npBare)&&'white')||''):'';
+          var GRAPES={red:['cabernet sauvignon','pinot noir','merlot','red blend'],white:['chardonnay','sauvignon blanc','pinot grigio','riesling']};
+          if (!nxt && wKind) {
+            var DTy=require('./drink-type.js'), poolG=[];
+            for (var gi=0;gi<GRAPES[wKind].length;gi++) { try { poolG=poolG.concat(await doSearch(GRAPES[wKind][gi], 'wine')); } catch(e) {} }
+            poolG=poolG.filter(function(p){return p.product_id&&p.product_id!==best.product_id&&!lineItems.some(function(li){return li.product_id===p.product_id;})&&!isMini(p)&&categorySane(p,catN)
+              &&DTy.typeOf({name:p.name})===wKind&&p.price>=(capMin||0)&&p.price<=(capMax||999999)&&!/\b(?:187|200|375|500)\s*ml\b/i.test(String(p.sizeStr||'')+' '+String(p.name||''));});
+            poolG.sort(function(a,b){return Math.abs(a.price-best.price)-Math.abs(b.price-best.price);});
+            if (poolG.length) { nxt=poolG[0]; console.log('[buildPackage] DUPLICATE: '+JSON.stringify(np.name)+' — searched '+GRAPES[wKind].join(' / ')+' for another '+wKind+': '+nxt.name+' $'+nxt.price); }
+            else console.log('[buildPackage] DUPLICATE: '+JSON.stringify(np.name)+' — no other '+wKind+' in range after searching '+GRAPES[wKind].join(' / '));
+          }
+        }
         console.log('[buildPackage] DUPLICATE: '+JSON.stringify(np.name)+' resolved to '+best.name+', already the line for '+JSON.stringify(dupOf.label)+(nxt?' — using '+nxt.name+' instead':' — no other candidate, flagged'));
         if (nxt) best=nxt; else altNote=(altNote?altNote+'; ':'')+'same product as your '+dupOf.label+' line';
       }
