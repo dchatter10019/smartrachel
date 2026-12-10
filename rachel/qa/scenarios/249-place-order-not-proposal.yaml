@@ -1,0 +1,19 @@
+name: place-order-not-proposal
+# Dec 10 (DC on Slack): a Salesforce proposal PDF sent as "Here are the bottles that I want" built the basket, ending
+# "Want a PDF proposal for this?"; "place the order" / "I want to create an order" was taken as a YES to the PDF offer —
+# Rachel asked for the event date and sent a PDF instead of starting checkout. A place-order reading is now an order,
+# not the PDF (server.js otherOffer). Same /chat path for Slack, WhatsApp, email and the connector's rachel_chat.
+tags: [ux]
+turns:
+  - send: reset
+  - send: "yes"
+  - send: "1095 6th Ave, New York, NY 10036"
+  - send: "Here are the bottles that I want"
+    image: salesforce-proposal-dec10.pdf
+    expect:
+      contains: ["Faust", "PDF proposal"]
+  - send: "I want to create an order"
+    expect:
+      not_matches: "(?i)event date|proposal"
+      log_contains: ["an order, not the PDF; routed as an order"]
+      log_not_contains: ["continuing as a proposal request"]

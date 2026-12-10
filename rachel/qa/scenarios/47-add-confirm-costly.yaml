@@ -13,13 +13,15 @@ turns:
   # NOT captured) instead of putting it in the cart at 1x. Either route: offered, then the quantity adds it.
   # Nov 9: NYC now also lists Opus One 2022 750 mL ($577.49), so "an opus" is a two-option list — the size names the one
   # costly bottle; the price may be written without the comma.
-  - send: "I need an opus one 1.5L"
+  # Dec 10: the 1.5 L is gone; only Opus One 2022 750 mL ($577.49, still over the $200 confirm line). Prices drift, so the
+  # check is "offered with a price, not added", then the quantity adds it.
+  - send: "I need an opus one"
     expect:
-      matches: "Opus One[\\s\\S]*\\$1,?099\\.99"
+      matches: "Opus One[\\s\\S]*\\$\\d{3}"
       not_contains: ["Added"]
   - send: "2"
     expect:
-      matches: "(?s)(Added 2x \\*?Opus One.*\\$2,?199\\.98|\\$2,?199\\.98.*Added 2x \\*?Opus One)"
+      matches: "(?s)Added 2x \\*?Opus One.*\\$1,?\\d{3}\\.\\d\\d"
       log_contains: ["[add-confirm] accepted"]
   - send: "show me my basket"
     expect:

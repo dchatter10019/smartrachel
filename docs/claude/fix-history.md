@@ -422,3 +422,11 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
      whose pick is > 2.5x the brand's web market price (catalog-guard) is kept and shown as not exact, with both prices.
   4. The Hibiki stock shortage was said twice (code note + model's question): list-reply.js compose drops a model question about
      a line the code's note (state.replyNote) already covers.
+
+## Dec 10 — "place the order" answered with a PDF proposal (DC, Slack)
+A proposal PDF sent as a list ("Here are the bottles that I want") makes the session corporate, so the built basket ends
+"Want a PDF proposal for this?" (basket.offer_proposal). "place the order" / "I want to create an order" read place_order,
+and the CTA check counted place_order as a yes to ANY offer -> "continuing as a proposal request" -> event-date question + PDF.
+server.js: a place_order reading (without proposal) to basket.offer_proposal is not the offer taken; it routes as an order
+(log "an order, not the PDF; routed as an order"). Scenario 249-place-order-not-proposal (fixture salesforce-proposal-dec10.pdf).
+Also: 47-add-confirm-costly no longer pins Opus One 1.5 L $1,099.99 (gone from the NYC catalog; 750 mL $577.49 is offered).

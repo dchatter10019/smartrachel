@@ -6014,7 +6014,12 @@ app.post('/chat', async (req, res) => {
         const pureNew = readsIntent(trCta, 'product_list', 'event_request', 'new_order', 'saved_basket', 'cancel', 'complaint') || trCta.ops.some(o => o.op === 'add_new')
           || (/offer_checkout|offer_order/.test(lc.id) && readsIntent(trCta, 'pick_option', 'search'))   // naming a product is not a yes to checkout
           || (/offer_checkout|offer_order/.test(lc.id) && (fNamed => (fNamed.adds || []).length > 0 || (fNamed.spirit_brands || []).length > 0)((await MF.factsOf(message, { qa: isQA })) || {}));   // ... nor when the fact reader reads a product in it
-        took = !readsIntent(trCta, 'confirm_no') && !pureNew && (readsIntent(trCta, 'confirm_yes', 'place_order') || (lc.id === 'basket.offer_order_or_proposal' && readsIntent(trCta, 'proposal'))
+        // "place the order" to "Want a PDF proposal for this?" is a different request, not a yes to the PDF (Dec 10, DC on
+        // Slack: "place the order" / "I want to create an order" after a list build got "what's the event date?" and a PDF).
+        // It goes on to the order route below; the PDF offer is not taken.
+        const otherOffer = lc.id === 'basket.offer_proposal' && readsIntent(trCta, 'place_order') && !readsIntent(trCta, 'proposal');
+        if (otherOffer) console.log('[cta] ' + lc.id + ': the model read place_order — an order, not the PDF; routed as an order');
+        took = !readsIntent(trCta, 'confirm_no') && !pureNew && !otherOffer && (readsIntent(trCta, 'confirm_yes', 'place_order') || (lc.id === 'basket.offer_order_or_proposal' && readsIntent(trCta, 'proposal'))
           || (readsIntent(trCta, 'answer') && /^(?:search\.offer_qty|search\.add_more|sub\.offer_named)$/.test(lc.id) && !!(trCta.facts || {}).count));
         if (took !== tookP) console.log('[cta] ' + lc.id + ': the model read ' + trCta.intents.join('+') + ' = ' + (took ? 'TAKEN' : 'not taken') + ', the patterns ' + (tookP ? 'taken' : 'not taken') + ' — the model decides');
       }
