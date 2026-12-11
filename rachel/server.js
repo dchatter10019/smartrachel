@@ -1896,6 +1896,13 @@ async function callRachel({ sessionKey, message, context, format, gbrainContext,
   try {
     const stK = getState(sessionKey);
     const trK = await readTurn(sessionKey, message);
+    // EDIT-ONLY TURN (Dec 11, DC's "Last Minute Request" email: "switch Grey Goose for the vodka and Casamigos for tequila"):
+    // the model read basket edits only -> rachel.js refuses a rebuild (custom_list / menu_build) of the basket this turn; the
+    // rebuild had added a Modelo line, doubled the Corona (13 -> 26) and cut the champagne 10 -> 8, none of it asked for.
+    // The reading's named swaps (add_new with replaces) go to rachel.js too: they are the model's direction of each swap.
+    stK.editTurnOnly = !scripted && !!(trK && readsIntent(trK, 'edit_basket', 'pick_option', 'complaint')
+      && !readsIntent(trK, 'event_request', 'product_list', 'new_order', 'saved_basket'));
+    try { let bK = JSON.parse(stK.lastLineItems || '[]') || []; stK.turnSwaps = (trK && trK.ops || []).filter(o => o.op === 'add_new' && o.replaces > 0 && bK[o.replaces - 1]).map(o => ({ name: o.name, out: bK[o.replaces - 1].name })); } catch (e) { stK.turnSwaps = []; }
     if (trK && trK.asks.over_stock) { stK.keepNamedQtyFor = message; console.log('[stock] the model read an over-stock override — a named product keeps the customer\'s count this turn'); }
     else delete stK.keepNamedQtyFor;
   } catch (e) { console.log('[stock] over-stock reading skipped: ' + e.message); }
@@ -5415,7 +5422,9 @@ app.post('/chat', async (req, res) => {
         const nItems = itR.length;
         // The proposal: regenerated in code when one was sent (client / date / fees kept); a first proposal goes on to the flow.
         let pdfR = '';
-        if (done.length && nItems && state.lastProposalUrl && (rd.regenerate_proposal || (rd.also || []).includes('proposal'))) {
+        // Dec 11 (DC's email): "I said switch the vodka, and tequila, not add" changed the basket and the PDF kept the old lines.
+        // A proposal that was sent is the document being edited: every change regenerates it.
+        if (done.length && nItems && state.lastProposalUrl) {
           try {
             const url = await quotePdf(state, itR, String(state.savedClientName || '').trim(), state.savedEventDate || '', 0);
             pdfR = '\n\nYour updated PDF proposal is attached: ' + url; console.log('[edit-reader] proposal regenerated (' + nItems + ' lines): ' + url);
@@ -6001,8 +6010,23 @@ app.post('/chat', async (req, res) => {
             // Changed = the basket's signature differs from the turn's start (every path: tool, pick-list, arrow-swap, add-item).
             const chgP = !!(evL && evL.basket0 && events.basketOf(st).sig !== evL.basket0.sig);
             if (st.lastProposalUrl && chgP && !(evL.actions || []).includes('generated_proposal') && !(evL.actions || []).includes('placed_order') && turn.kind !== 'order_placed' && !/proposal/i.test(t)) {   // placing the order empties the cart — not a change to the PDF (Nov 30)
-              t = t.trimEnd() + '\n\nThe proposal PDF I sent earlier doesn\'t include this change — say "send the proposal" for an updated one.';
-              console.log('[reply] basket changed after a proposal was sent — told the customer the PDF is out of date (' + String(st.lastProposalUrl).split('/').pop() + ')');
+              // Dec 11 (DC's email thread): "say 'send the proposal'" after every change is not good enough — the PDF that was sent
+              // is the document being edited, so it is regenerated in code with the change. A turn still waiting on the customer's
+              // choice (a question) says the PDF follows once they answer.
+              let itS = []; try { itS = JSON.parse(st.lastLineItems || '[]') || []; } catch (e) {}
+              if (!turn.question && itS.length) {
+                const tt = t;
+                quotePdf(st, itS, String(st.savedClientName || '').trim(), st.savedEventDate || '', 0).then(url => {
+                  console.log('[reply] basket changed after a proposal was sent — proposal regenerated in code (' + itS.length + ' lines): ' + url);
+                  saveFlowState(); finishCta(st, turn, tt.trimEnd() + '\n\nYour updated PDF proposal is attached: ' + url, orig, payload); _jC(payload);
+                }).catch(e => {
+                  console.log('[reply] proposal regeneration FAILED after a change (customer told): ' + e.message);
+                  finishCta(st, turn, tt.trimEnd() + '\n\nThe proposal PDF I sent earlier doesn\'t include this change yet — reply "send the proposal" and I\'ll make the updated one.', orig, payload); _jC(payload);
+                });
+                return res;
+              }
+              t = t.trimEnd() + '\n\nI\'ll update the proposal PDF with ' + (itS.length ? 'these changes' : 'this') + ' as soon as you answer.';
+              console.log('[reply] basket changed after a proposal was sent, a question is open — the PDF follows the answer (' + String(st.lastProposalUrl).split('/').pop() + ')');
             }
             if (turn.kind === 'item_unavailable' && !turn.substitute && turn.unmatchedName) {
               // sub.offer_named needs a real in-stock candidate: look it up, then send (the caller only returns res).
@@ -8200,7 +8224,13 @@ app.post('/chat', async (req, res) => {
       else if (frP && !isProposalTrigger && askP && !state.proposalStep && !state.orderStep) { console.log('[proposal] proposal ask read by the model: ' + JSON.stringify(String(message).slice(0, 100))); FR.gap('proposal_request', 'missed', false, true, frCtx); isProposalTrigger = true; }
     }
     if (isProposalTrigger && editReaderPdf) { console.log('[proposal] the edit reader already regenerated the PDF this turn — no second proposal flow'); isProposalTrigger = false; }
-    if (isProposalTrigger && emailListAsk && !state.proposalStep) { console.log('[proposal] email with its own item list — the quote path builds it (no step-by-step flow)'); isProposalTrigger = false; }
+    // A list request that ALSO asks for the PDF is built first, on every channel (rule 11: the model reads product_list). Dec 11
+    // (staging, email "Please quote: 5 bottles Haku Vodka 750ml, 5 bottles Mi Campo ..., Client is Foodie For All ... Please send a
+    // PDF proposal."): one line, no bullets -> the line pattern missed the list, the proposal step took the turn on an empty basket
+    // and asked "How many bottles would you like on the proposal?", then "What is the client or company name?".
+    const listFirst = isProposalTrigger && !emailListAsk && !state.proposalStep && !state.orderStep
+      && (await modelDecides('proposal-list-first', sessionKey, message, c => readsIntent(c, 'product_list'), () => false));
+    if (isProposalTrigger && (emailListAsk || listFirst) && !state.proposalStep) { console.log('[proposal] ' + (emailListAsk ? 'email' : 'message') + ' with its own item list — ' + 'the list is built first' + ' (no step-by-step flow)'); isProposalTrigger = false; }
     // A proposal ask that also changes the basket ("Change Corona Light to 1 case ... then regenerate the KPMG proposal") or
     // that accepts changes Rachel just offered ("Yes sounds good with the choices and create a proposal" after "Shall I go
     // with Kendall-Jackson ...?") goes to the model: it makes the changes, then the PDF from the live basket. The in-code
@@ -9786,6 +9816,38 @@ app.post('/chat', async (req, res) => {
     // Call Rachel
     try { getState(sessionKey).builtTotals = null; } catch (e) {}
     let output = await callRachel({ sessionKey, message, context, format, gbrainContext, addressRule: fullAddrRule, email });
+    // EVERY CLEAR SWAP NOW (Dec 11, DC's email "Grey Goose for the vodka and Casamigos for tequila, and Coronas for beer and Kim
+    // Crawford Sauv blanc for white wine"): the model asked which Corona / Kim Crawford and left the vodka + tequila swaps for later,
+    // then forgot them. The turn reader's swaps (add_new replacing a basket line) that the model did not make are made in code when
+    // the products it searched this turn hold exactly ONE match for the named product; the rest wait on the customer's pick.
+    try {
+      const stS = getState(sessionKey), swS = stS.editTurnOnly ? (stS.turnSwaps || []) : [];
+      if (swS.length) {
+        let bS = []; try { bS = JSON.parse(stS.lastLineItems || '[]') || []; } catch (e) {}
+        let shS = []; try { if (stS.lastShownAt && Date.now() - stS.lastShownAt < 15 * 60000) shS = JSON.parse(stS.lastShownProducts || '[]') || []; } catch (e) {}
+        const wd = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9]+/).filter(w => w.length > 2);
+        const doneS = [];
+        for (const t of swS) {
+          if (!bS.some(li => li.name === t.out)) continue;   // already swapped (by the model) or gone
+          const want = wd(t.name);
+          const hits = shS.filter(p => want.length && want.every(w => wd(p.name).some(x => x === w || x === w.replace(/s$/, ''))));
+          const uniq = [...new Map(hits.map(p => [String(p.product_id || p.name), p])).values()];
+          if (uniq.length !== 1) { console.log('[swap-now] ' + JSON.stringify(t.name) + ' for ' + t.out + ': ' + uniq.length + ' matching product(s) shown — left for the customer\'s pick'); continue; }
+          const p = uniq[0], r = await applyBasketSubstitute(sessionKey, email, t.out, p.name, p.price, p.size || '');
+          if (r && r.success !== false) { doneS.push(t.out + ' \u2192 ' + p.name); console.log('[swap-now] made in code: ' + t.out + ' -> ' + p.name + ' (the model read the swap, the reply left it for later)'); }
+          else console.log('[swap-now] NOT made: ' + t.out + ' -> ' + p.name + ' — ' + ((r && r.error) || 'no result'));
+        }
+        if (doneS.length) {
+          let bN = []; try { bN = JSON.parse(stS.lastLineItems || '[]') || []; } catch (e) {}
+          const left = swS.filter(t => bN.some(li => li.name === t.out));
+          output = String(output || '').trimEnd() + '\n\nAlready swapped (same quantities):\n' + doneS.map(d => '\u2022 ' + d).join('\n');
+          if (!left.length && stS.lastProposalUrl) {
+            try { const url = await quotePdf(stS, bN, String(stS.savedClientName || '').trim(), stS.savedEventDate || '', 0); output += '\n\nYour updated PDF proposal is attached: ' + url; console.log('[swap-now] proposal regenerated: ' + url); } catch (e) { console.log('[swap-now] proposal regeneration FAILED: ' + e.message); }
+          }
+          saveFlowState();
+        }
+      }
+    } catch (e) { console.log('[swap-now] error: ' + e.message); }
     // A package built this turn is always shown with its totals — in code, not left to the LLM.
     // Real bug (event-serving-mix, Sep 27 nightly): the custom_list build succeeded but ginger
     // beer and lime juice were unavailable; the LLM narrated the gap, listed the items and

@@ -238,3 +238,20 @@ Follow-up (Dec 9, DC: "I had told you to ensure regex is not used anywhere"): th
 first (server.js, fact reader bottle_price via FR.bottleShape); bottle-price.js's pattern runs only when the model gives no
 reading, logged "[bottle-price] no model reading — the pattern's limit used". The generic-line retry skip (functions.js
 genTargeted) uses the line's budget target, not a GENERIC_LINE wording test.
+
+## Several swaps in one email (Dec 11, DC's "Last Minute Request" thread)
+"Grey Goose for the vodka and Casamigos for tequila, and Coronas for beer and Kim Crawford Sauv blanc for white wine": Rachel asked
+about Corona / Kim Crawford and dropped the vodka + tequila; "switch Grey Goose for the vodka" was refused 4x as a "backwards swap"
+(the fact reader read Grey Goose OUT); the model rebuilt the basket (Modelo added, Corona 13 -> 26, champagne 10 -> 8); "switch, not
+add" then made 10x Grey Goose / 10x Casamigos; the PDF kept the old lines. Now:
+- readers: "<product> for the <kind>" = the product replaces the kind's line (fact reader swaps, turn reader add_new replaces, every
+  swap in a list); edit reader: a swap into a product already beside the old line = remove the old line.
+- rachel.js [swap]: the turn reader's swap (it sees the basket) overrides the fact reader's direction; [edit-turn] refuses a
+  custom_list / menu_build rebuild when the model read basket edits only (server.js editTurnOnly).
+- server.js [swap-now]: swaps the model read but did not make are made in code when this turn's search holds exactly one match;
+  the rest wait on the customer's pick.
+- a sent proposal is regenerated in code after any basket change ([reply] ... regenerated in code; question turns: "I'll update the
+  PDF as soon as you answer"); the edit reader regenerates on every applied change.
+- a proposal request that carries its own list builds the list first ([proposal-list-first], model product_list) — it had asked
+  "How many bottles would you like on the proposal?" on an inline list.
+Scenario 260 (email-multi-swap).

@@ -444,6 +444,14 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
             if (n) console.log('[bottle-price] product_query: ' + n + ' ' + k + ' search(es) capped at $' + bp.max + ' a bottle');
           }
         }
+        // EDIT-ONLY TURN (server.js editTurnOnly; Dec 11): a rebuild never stands in for the edits the customer asked for.
+        if ((saInput.intent === 'custom_list' || saInput.intent === 'menu_build') && sessionState && sessionState.editTurnOnly && !saInput._paramChange) {
+          let bE = []; try { bE = JSON.parse(currentLineItems || '[]') || []; } catch (e) {}
+          if (bE.length) {
+            console.log('[edit-turn] REFUSED ' + saInput.intent + ' — the model read basket edits only; ' + bE.length + ' line(s) kept (no rebuild)');
+            return { success: false, error: 'NOT rebuilt: the customer asked only to change lines of the current basket. Make each change with confirm_substitute (original_item = the basket line, replacement_name = the product they named), remove / quantity changes for the others; every other line stays exactly as it is.' };
+          }
+        }
         // The fees the customer set ("service 8%, delivery free") size the product budget (budget-fees.js, Dec 11).
         if (saInput.intent === 'custom_list' || saInput.intent === 'menu_build') {
           delete saInput.fees;
@@ -809,7 +817,12 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
           const wordsOf = t => String(t || '').toLowerCase().replace(/[’']/g, '').split(/[^a-z0-9]+/).filter(w => w.length > 2);
           const has = (name, phrase) => { const n = wordsOf(name).join(' '), w = wordsOf(phrase); return w.length > 0 && w.every(x => n.includes(x)); };
           const swF = ((await MF.factsOf(customerMessage)) || {}).swaps || [];
-          const back = swF.find(sw => sw && has(saInput.replacement_name, sw.from) && has(saInput.original_item, sw.to));
+          let back = swF.find(sw => sw && has(saInput.replacement_name, sw.from) && has(saInput.original_item, sw.to));
+          // The turn reader saw the basket: when it reads THIS swap (the named product takes this line's place), the call is the
+          // customer's direction (Dec 11, DC's email: "switch Grey Goose for the vodka" — the fact reader read Grey Goose OUT, the
+          // swap was refused four times and the model rebuilt the basket instead).
+          const trSw = ((sessionState && sessionState.turnSwaps) || []).find(t => has(saInput.replacement_name, t.name) && String(t.out || '').toLowerCase() === String(saInput.original_item || '').toLowerCase());
+          if (back && trSw) { console.log('[swap] the fact reader read ' + JSON.stringify(back.from) + ' -> ' + JSON.stringify(back.to) + ', the turn reader (with the basket) reads ' + JSON.stringify(trSw.name) + ' in place of ' + JSON.stringify(trSw.out) + ' — the call stands'); back = null; }
           if (back) {
             console.log('[swap] REFUSED backwards swap: the customer asked ' + JSON.stringify(back.from) + ' -> ' + JSON.stringify(back.to) + ', the call put ' + JSON.stringify(saInput.replacement_name) + ' in place of ' + JSON.stringify(saInput.original_item));
             return { success: false, error: 'NOT swapped: the basket already has ' + saInput.original_item + ', which is what the customer asked for (' + back.from + ' -> ' + back.to + '). Tell them it is already ' + saInput.original_item + ' — nothing to swap. Do not call confirm_substitute for this again.' };

@@ -1,0 +1,27 @@
+name: email-multi-swap
+# Dec 11, DC's "Last Minute Request" thread: "Grey Goose for the vodka and Casamigos for tequila, and Coronas for beer and Kim
+# Crawford Sauv blanc for white wine." Rachel asked about Corona / Kim Crawford and dropped the vodka + tequila; "switch Grey
+# Goose for the vodka" was then refused as a backwards swap four times, the model rebuilt the basket (Modelo added, Corona 13 -> 26,
+# champagne 10 -> 8) and the next fix added 10x Grey Goose + 10x Casamigos beside nothing. Every swap must REPLACE its line, every
+# other line keeps its count, and the sent PDF is regenerated.
+fresh: true
+tags: [email, edits]
+format: plain
+context: {email_subject: "Holiday party quote", user_name: "QA Tester"}
+turns:
+  - send: "reset"
+  - send: "yes"
+  - send: "132 West 32nd Street, New York, NY 10001"
+  - send: "Please quote: 5 bottles Haku Vodka 750ml, 5 bottles Mi Campo Blanco Tequila 750ml, 10 bottles Moet Nectar Imperial 750ml, 10 bottles Conundrum White Blend 750ml, 25 six-packs Cusquena Lager. Client is Foodie For All, event December 20. Please send a PDF proposal."
+  - send: "Please make these changes.\nGrey Goose for the vodka and Casamigos for tequila, and Coronas for beer\nand Kim Crawford Sauv blanc for white wine."
+    expect:
+      contains: ["Grey Goose", "Casamigos"]
+      log_not_contains: ["REFUSED backwards swap", "[basket-merge] edit turn", "[edit-turn] REFUSED menu_build"]
+  - send: "Corona Premier, and the Kim Crawford Illuminate"
+    expect:
+      contains: ["5x Grey Goose", "5x Casamigos", "13x Corona Premier", "10x Kim Crawford Illuminate", "10x Mo", "bevvi-proposal-"]
+      not_matches: "(?is)(?:order now|basket).*(?:Haku|Mi Campo|Modelo|Cusque|Conundrum)"
+      not_contains: ["8x Mo", "10x Grey Goose", "10x Casamigos", "26x Corona", "say \"send the proposal\""]
+      pdf_contains: ["Grey Goose", "Casamigos", "Corona Premier", "Illuminate", "Foodie For All"]
+      pdf_not_contains: ["Haku", "Mi Campo", "Cusque", "Conundrum"]
+      log_not_contains: ["REFUSED backwards swap", "[basket-merge] edit turn"]
