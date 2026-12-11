@@ -1218,10 +1218,12 @@ function rewriteEstimateLines(output, state) {
 }
 // One estimate for a product total: the PDF's math (generate-proposal.js proposalTotals) with this session's fees; the
 // tip is the proposal tip if one was set, else the order's tip choice. Every in-chat estimate uses it.
+// The client / company this conversation is for (client-fee-rules.js keys on it).
+const clientOfState = state => (state && (state.savedClientName || (state.orderData && state.orderData.company_name) || (state.emailOrder && state.emailOrder.company_name))) || '';
 function estimateFor(state, base) {
   const fa = feeArgs(state && state.proposalOpts), tipSet = fa.tip_amount != null || fa.tip_rate != null;
   const tc = tipFor(state || {}, base);
-  const PT = require('./generate-proposal.js').proposalTotals(Object.assign({ tax_exempt: !!(state && state.taxExempt) }, fa,
+  const PT = require('./generate-proposal.js').proposalTotals(Object.assign({ tax_exempt: !!(state && state.taxExempt), client_name: clientOfState(state) }, fa,
     tipSet ? {} : (tc.choice && tc.choice.pct == null ? { tip_amount: tc.tip } : { tip_rate: tc.choice ? tc.choice.pct / 100 : 0.05 })), [{ qty: 1, price: base }]);
   // In chat a $0 tax reads "Estimated tax (exempt)" like the order summary; the PDF keeps "(0%)" (F-0073: the Oct 15 PDF
   // label change reached the basket too).
@@ -1245,11 +1247,20 @@ function orderFeesFor(state) {
   const po = (state && state.proposalOpts) || {};
   const okN = v => typeof v === 'number' && isFinite(v) && v >= 0;
   const delivery = okN(po.delivery_fee) ? Math.round(po.delivery_fee * 100) / 100 : 25;
-  const servicePct = okN(po.service_rate) ? Math.round(po.service_rate * 10000) / 100 : 10;
+  const servicePct0 = okN(po.service_rate) ? Math.round(po.service_rate * 10000) / 100 : 10;
   const tipChoice = okN(po.tip_amount) ? { amount: po.tip_amount } : okN(po.tip_rate) ? { pct: Math.round(po.tip_rate * 10000) / 100 } : null;
-  return { delivery, servicePct, tipChoice, custom: okN(po.delivery_fee) || okN(po.service_rate) || !!tipChoice };
+  const rule = require('./client-fee-rules.js').ruleFor(clientOfState(state));   // a client's standing rule beats the typed fee
+  const servicePct = rule && rule.service_rate != null ? Math.round(rule.service_rate * 10000) / 100 : servicePct0;
+  return { delivery, servicePct, tipChoice, custom: okN(po.delivery_fee) || okN(po.service_rate) || !!tipChoice || !!rule, rule };
 }
 function tipFor(state, base) {
+  const t = tipFor0(state, base), rule = require('./client-fee-rules.js').ruleFor(clientOfState(state));
+  const c = require('./client-fee-rules.js').capTip(t.tip, rule);
+  if (!c.capped) return t;
+  console.log('[client-fees] ' + rule.client + ': tip $' + t.tip.toFixed(2) + ' capped at $' + rule.tip_cap);
+  return { tip: c.tip, label: require('./client-fee-rules.js').capLabel(rule), choice: t.choice, capped: true };
+}
+function tipFor0(state, base) {
   const c = (state.orderData && state.orderData.tipChoice) || state.savedTipChoice || null;
   if (!c) return { tip: Math.round(base * 5) / 100, label: 'Tip (5%)', choice: null };
   if (c.pct != null) return { tip: Math.round(base * c.pct) / 100, label: c.pct === 0 ? 'Tip (none)' : 'Tip (' + c.pct + '%)', choice: c };
@@ -5824,8 +5835,9 @@ app.post('/chat', async (req, res) => {
         }
         const pt = QE.total(oItems);
         const OFe = orderFeesFor(state), tipE = od.tip || OFe.tipChoice;   // fees the customer set in this thread (orderFeesFor)
-        const tipAmt = tipE ? (tipE.amount != null ? tipE.amount : Math.round(pt * tipE.pct) / 100) : Math.round(pt * 5) / 100;
-        const tipLabel = tipE ? (tipE.amount != null ? 'Tip' : 'Tip (' + tipE.pct + '%)') : 'Tip (5%)';
+        const tipCE = require('./client-fee-rules.js').capTip(tipE ? (tipE.amount != null ? tipE.amount : Math.round(pt * tipE.pct) / 100) : Math.round(pt * 5) / 100, OFe.rule);
+        const tipAmt = tipCE.tip;   // a client's standing tip cap (client-fee-rules.js)
+        const tipLabel = tipCE.capped ? require('./client-fee-rules.js').capLabel(OFe.rule) : tipE ? (tipE.amount != null ? 'Tip' : 'Tip (' + tipE.pct + '%)') : 'Tip (5%)';
         if (OFe.custom) console.log('[email-order] fees the customer set: delivery $' + OFe.delivery.toFixed(2) + ', service ' + OFe.servicePct + '%' + (!od.tip && OFe.tipChoice ? ', tip ' + tipText(OFe.tipChoice) : ''));
         const nm = String(od.name).trim().split(/\s+/);
         let r = null;
@@ -5836,6 +5848,7 @@ app.post('/chat', async (req, res) => {
             account_email: email, email, tip_amount: tipAmt, delivery_charge: OFe.delivery, service_charge_pct: OFe.servicePct,
             delivery_datetime: od.delivery_iso || od.delivery_window, delivery_instructions: od.instructions || '',
             company_name: od.company_name || '',   // only when the customer stated it (customerData.companyName)
+            client_name: clientOfState(state),   // client-fee-rules.js, checked again in place_order
             delivery_display: od.delivery_label || '',   // createCorpOrder deliveryDateTimeToDisplay (DC, Dec 10)
             zip: state.zip, dry_run: isQA });
         } catch (e) { r = { success: false, error: e.message }; }
@@ -8332,7 +8345,7 @@ app.post('/chat', async (req, res) => {
               await callRachel({ sessionKey, message, context, format, gbrainContext: '', addressRule: '', email, scripted: { name: 'ShoppingAgent', input: inpB } });
               okB = !!state.builtTotals && !cartEmpty(state);
             } else {
-              const targetB = require('./budget-fees.js').productBudget(totB, Object.assign({}, state.proposalOpts || {}, state.taxExempt ? { tax_exempt: true } : {}));
+              const targetB = require('./budget-fees.js').productBudget(totB, Object.assign({ client_name: clientOfState(state) }, state.proposalOpts || {}, state.taxExempt ? { tax_exempt: true } : {}));
               const bk0 = JSON.parse(state.lastLineItems || '[]');
               const ft = await require('./budget-fit.js').fit(bk0, targetB, async (words, category, min, max) => {
                 const r = await callShoppingTool('product_query', { queries: [{ name: words, category: category === 'spirits' ? 'liquor' : category, limit: 40, min_price: Math.round(min * 100) / 100, max_price: Math.round(max * 100) / 100 }], zip: state.zip, email: 'line-resolve@getbevvi.com' });

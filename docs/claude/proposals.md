@@ -58,3 +58,12 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   remembered (state.eventDateNone) so a repeat proposal never re-asks client/date; the shopping-agent refuses a
   proposal with no lines or a $0 line ([generate_proposal] REFUSED). A confirm_substitute whose original is no longer in
   the basket keeps the replacement line's qty (44x La Marca became 1x).
+
+## Client fee rules (Dec 11)
+DC: "if the Company Name is Foodie For All, always set the Service Charge as 8% and cap the tip to $50". rachel/client-fee-rules.js
+holds the per-client rules (RULES; match on the stored client / company name, case / punctuation / Inc-LLC ignored). Applied in code
+at every fee computation: generate-proposal.js proposalTotals (PDF, items file, connector proposal; label "Tip (capped at $50)"),
+budget-fees.js (budget fits / builds; fees.client_name), server.js estimateFor / orderFeesFor / tipFor / email order (client =
+savedClientName or the order's company_name), and shopping-agent place_order (client_name / company_name: every caller incl. the
+connector). The rule beats a typed fee: service is always its rate; a tip under the cap stays. Logs: [client-fees]. Scenario 259.
+To add a client: one line in RULES.

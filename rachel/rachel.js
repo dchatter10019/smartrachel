@@ -448,6 +448,8 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
         if (saInput.intent === 'custom_list' || saInput.intent === 'menu_build') {
           delete saInput.fees;
           if (sessionState && sessionState.proposalOpts && Object.keys(sessionState.proposalOpts).length) saInput.fees = sessionState.proposalOpts;
+          const cnF = sessionState && (sessionState.savedClientName || (sessionState.orderData && sessionState.orderData.company_name));
+          if (cnF && require('./client-fee-rules.js').ruleFor(cnF)) saInput.fees = Object.assign({}, saInput.fees || {}, { client_name: cnF });   // client-fee-rules.js
         }
         // PARAM-CHANGE OVERRIDE: when the customer's message only changes ONE parameter
         // (budget / guests / hours), rebuild from the persisted eventParams VERBATIM and

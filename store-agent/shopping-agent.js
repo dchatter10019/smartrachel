@@ -1714,11 +1714,17 @@ async function executeTool(name, input) {
       const productTotal = products.reduce((s, p) => s + (parseFloat(p.price) || 0) * (p.qty || p.quantity || 1), 0);
       // Service % the customer set (service_charge_pct; DC, Nov 10), else 10.
       const scIn = [input.service_charge_pct, input.service_percent].map(v => (typeof v === 'string' && v.trim() !== '') ? Number(v.replace(/[%\s]/g, '')) : v).find(v => typeof v === 'number' && isFinite(v) && v >= 0 && v <= 100);
-      const serviceChargePct = scIn !== undefined ? scIn : 10;
-      if (scIn !== undefined) console.log('[place_order] serviceChargePct ' + serviceChargePct + ' (passed)');
+      // A client's standing fee rule (rachel/client-fee-rules.js, DC Dec 11): service always its rate, tip never above its cap —
+      // every caller (Rachel's chat + email orders, the connector's rachel_place_order / Voiceflow).
+      const feeRule = require(RACHEL_DIR + '/client-fee-rules.js').ruleFor(input.client_name, input.company_name, (input.customer || {}).company);
+      const serviceChargePct = feeRule && feeRule.service_rate != null ? Math.round(feeRule.service_rate * 10000) / 100 : scIn !== undefined ? scIn : 10;
+      if (feeRule) console.log('[place_order] [client-fees] ' + feeRule.client + ': serviceChargePct ' + serviceChargePct + (scIn !== undefined && scIn !== serviceChargePct ? ' (passed ' + scIn + ', the rule wins)' : ''));
+      else if (scIn !== undefined) console.log('[place_order] serviceChargePct ' + serviceChargePct + ' (passed)');
       const serviceChargeAmt = Math.round(productTotal * (serviceChargePct / 100) * 100) / 100;
       // tip_amount 0 is the customer's "no tip", not a missing value (|| turned it into 5%).
-      const tipAmt = (typeof input.tip_amount === 'number' && input.tip_amount >= 0) ? input.tip_amount : Math.round(productTotal * 0.05 * 100) / 100;
+      const tipAmt0 = (typeof input.tip_amount === 'number' && input.tip_amount >= 0) ? input.tip_amount : Math.round(productTotal * 0.05 * 100) / 100;
+      const tipAmt = require(RACHEL_DIR + '/client-fee-rules.js').capTip(tipAmt0, feeRule).tip;
+      if (tipAmt !== Math.round(tipAmt0 * 100) / 100) console.log('[place_order] [client-fees] ' + feeRule.client + ': tip $' + tipAmt0 + ' capped at $' + tipAmt);
       const tipPct = productTotal > 0 ? Math.round((tipAmt / productTotal) * 100) : 5;
       // Delivery charge (DC, Nov 10): sent on every order; $25 unless the caller passes one (0 = free delivery).
       const dcIn = [input.delivery_charge, input.delivery_fee].map(v => (typeof v === 'string' && v.trim() !== '') ? Number(v.replace(/[$,\s]/g, '')) : v).find(v => typeof v === 'number' && isFinite(v) && v >= 0);

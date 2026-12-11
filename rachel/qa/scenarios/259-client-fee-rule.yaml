@@ -1,0 +1,21 @@
+name: client-fee-rule
+# DC, Dec 11: "if the Company Name is Foodie For All, always set the Service Charge as 8% and cap the tip to $50"
+# (client-fee-rules.js). The 10% the customer typed loses to the rule; the 5% tip ($100+) is capped at $50 on the PDF and in chat.
+fresh: true
+tags: [proposals]
+turns:
+  - send: "reset"
+  - send: "yes"
+  - send: "11 Madison Ave, New York, NY 10010"
+  - send: "I need 12 bottles of Veuve Clicquot Yellow Label Brut 750ml and 12 bottles of Whispering Angel Rose 750ml"
+    expect:
+      contains: ["Product total"]
+  - send: "make it a proposal for Foodie For All, event date December 20, service charge 10%"
+    expect:
+      contains: ["bevvi-proposal-foodie-for-all-"]
+      pdf_contains: ["Foodie For All", "Service charge (8%)", "Tip (capped at $50)"]
+      pdf_not_contains: ["Service charge (10%)"]
+      log_contains: ["[client-fees] Foodie For All"]
+  - send: "show me my basket"
+    expect:
+      contains: ["Service charge (8%)", "Tip (capped at $50): $50.00"]

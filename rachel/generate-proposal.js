@@ -100,14 +100,19 @@ function proposalTotals(proposal, items) {
   const num = v => (typeof v === 'number' && isFinite(v) ? v : (v != null && v !== '' && isFinite(parseFloat(v)) ? parseFloat(v) : null));
   const productTotal = Math.round(items.reduce((sum, p) => sum + ((p.qty || p.quantity || 1) * (parseFloat(p.price) || 0)), 0) * 100) / 100;
   const taxR = proposal.tax_exempt ? 0 : (num(proposal.tax_rate) ?? 0.10);
-  const svcR = num(proposal.service_rate) ?? 0.10;
+  const svcR0 = num(proposal.service_rate) ?? 0.10;
   const tipAmt = num(proposal.tip_amount), tipR = tipAmt != null ? null : (num(proposal.tip_rate) ?? 0.05);
   const delivery = num(proposal.delivery_fee) ?? 25.00;
   const r2 = x => Math.round(x * 100) / 100;
-  const tax = r2(productTotal * taxR), service = r2(productTotal * svcR), tip = tipAmt != null ? r2(tipAmt) : r2(productTotal * tipR);
+  // A client's standing fee rule (client-fee-rules.js, DC Dec 11): its service rate always; the tip never above its cap.
+  const CR = require('./client-fee-rules.js'), rule = CR.ruleFor(proposal.client_name, proposal.company_name);
+  const svcR = rule && rule.service_rate != null ? rule.service_rate : svcR0;
+  let tip = tipAmt != null ? r2(tipAmt) : r2(productTotal * tipR), tipCapped = false;
+  if (rule) { const c = CR.capTip(tip, rule); tip = c.tip; tipCapped = c.capped; if (svcR !== svcR0 || tipCapped) console.log('[client-fees] ' + rule.client + ': service ' + pctLabel(svcR) + (tipCapped ? ', tip capped at $' + rule.tip_cap : '')); }
+  const tax = r2(productTotal * taxR), service = r2(productTotal * svcR);
   return { productTotal, effectiveTaxRate: taxR, tax, service, tip, delivery, grandTotal: r2(productTotal + tax + service + tip + delivery),
     taxLabel: proposal.tax_exempt ? 'Estimated tax (0%)' : 'Estimated tax (' + pctLabel(taxR) + ')',
-    serviceLabel: 'Service charge (' + pctLabel(svcR) + ')', tipLabel: tipAmt != null ? 'Tip (flat)' : 'Tip (' + pctLabel(tipR) + ')' };
+    serviceLabel: 'Service charge (' + pctLabel(svcR) + ')', tipLabel: tipCapped ? CR.capLabel(rule) : tipAmt != null ? 'Tip (flat)' : 'Tip (' + pctLabel(tipR) + ')' };
 }
 
 function generateHTML(proposal) {
