@@ -8258,6 +8258,25 @@ app.post('/chat', async (req, res) => {
     if (state.lastProposalUrl && !state.proposalStep && !state.orderStep && !proposalEditsFirst) {
       let pfLines = []; try { pfLines = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
       let pf = pfLines.length >= 1 ? require('./event-date.js').parseProposalFieldEdit(message, state.savedEventDate) : null;
+      // The CLIENT is the model's reading (fact reader "client"; rule 11). Dec 11 (DC's email): "Change the company name is the proposal
+      // to Foodie For All" -> the pattern took "the proposal to Foodie For All" and the PDF was billed to it. The pattern's client is
+      // used only when the model gave no reading (logged); a client the model reads with no pattern match is the edit too.
+      if (pfLines.length >= 1 && !isInternalMsg) {
+        const frPF = await FR.factsFor(message, { qa: isQA, force: true }).catch(() => null);
+        const mC = frPF ? String(frPF.client || '').trim() : null;
+        const pC = pf && pf.client ? pf.client : '';
+        if (frPF === null) { if (pC) console.log('[proposal] client edit: no model reading — the pattern\'s ' + JSON.stringify(pC) + ' (fallback)'); }
+        else if (mC && mC.length <= 80 && mC !== String(state.savedClientName || '')) {
+          const trPF = await readTurn(sessionKey, message);
+          if (pC || !trPF || readsIntent(trPF, 'proposal', 'order_details')) {
+            if (pC && pC !== mC) console.log('[proposal] client edit: the model read ' + JSON.stringify(mC) + ', the pattern ' + JSON.stringify(pC) + ' — the model decides');
+            pf = Object.assign(pf || {}, { client: mC });
+          }
+        } else if (pC) {
+          console.log('[proposal] client edit: the pattern read ' + JSON.stringify(pC) + ', the model read ' + (mC ? 'the same client' : 'no client') + ' — the model decides');
+          delete pf.client; if (pf.date === undefined) pf = null;
+        }
+      }
       // A message carrying its own drinks list (a new brief: "Client: Acme / Event Date: ... / Menu: - 2 btls of ...") is a
       // new request, never a client / date edit of the sent PDF (Nov 11: the old proposal came back renamed, menu ignored).
       if (pf && (isCountedList(message) || String(message).split('\n').filter(l => /^\s*(?:[-•*·]|\d+\s*(?:x|×)\s+\S)/i.test(l)).length >= 2)) { console.log('[proposal] field edit NOT applied — the message carries its own drinks list (a new request): ' + JSON.stringify(pf)); pf = null; }

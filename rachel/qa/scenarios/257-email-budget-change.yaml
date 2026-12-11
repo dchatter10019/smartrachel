@@ -35,3 +35,7 @@ turns:
   - send: "what could we get for $30 a person?"
     expect:
       log_not_contains: ["[budget-change] fitted", "[budget-change] rebuilt"]
+  - send: "Change the company name is the proposal to Foodie For All"
+    expect:
+      contains: ["Foodie For All", "bevvi-proposal-foodie-for-all-"]
+      not_contains: ["the proposal to Foodie"]
