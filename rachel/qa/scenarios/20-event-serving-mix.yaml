@@ -20,4 +20,5 @@ turns:
     # cocktails); White Claw as lime juice. The custom_list package must pass its supply check.
     expect: {contains: ["Product total"], matches: "(?i)wine|cabernet|chardonnay|pinot|sauvignon|red blend|fuiss|chablis|merlot|malbec|riesling|ros[eé]", log_contains: ["[menu] cocktails answered", "serving_mix=", "[buildPackage] serving mix from customer (custom_list)", "custom_list supply check OK"], log_not_contains: ["custom_list supply check FAILED"]}
   - send: "change the budget to $3000"
-    expect: {contains: ["Product total"], log_contains: ["serving_mix="]}
+    # Dec 11: a budget change fits the SAME basket (budget-fit.js) — the counts the mix set are kept, no rebuild
+    expect: {contains: ["Product total", "budget of $3,000"], log_contains: ["[budget-change] fitted"], log_not_contains: ["[budget-fit] KEPT Mi Campo Blanco Tequila - 750 ML — named"]}

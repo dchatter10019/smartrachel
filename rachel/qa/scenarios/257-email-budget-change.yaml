@@ -1,0 +1,37 @@
+name: email-budget-change
+# Dec 11 (DC's email "Last Minute Request": "the budget change is not being taken into account"). "change the budget to 15 a
+# person and change the service charge to 8% and delivery is free" applied the fees only (the fee step took the turn); "now the
+# total is $20 a person" was read as a $20 budget; "Change the budget to $15 a person, not $20" printed the same $2,402.53
+# basket on a new PDF. Now [budget-change] fits the basket in code (budget-fit.js) at the customer's fees and remakes the PDF.
+fresh: true
+tags: [email]
+format: plain
+context: {email_subject: "Fwd: Last Minute Request: Delivery Monday, 12/14", user_name: "QA Tester"}
+turns:
+  - send: "Can you create a proposal for this? I am over 21\n\n---------- Forwarded message ---------\nFrom: Ivy Sample <ivy@example.com>\nDate: Fri, Dec 11, 2026 at 2:30 PM\nSubject: Last Minute Request: Delivery Monday, 12/14\nTo: <CONCIERGE@getbevvi.com>\n\nHi team,\n\nCould you provide a quote?\n\n*Headcount: *150\n*Address: *132 West 32nd Street 8th Floor, New York, NY, 10001\n*Delivery Date/Time: *Monday (anytime before 4:30pm)\n*Requests: *Beer, wine, champagne (enough for a toast), tequila, orange liqueur, vodka\n*Budget: *No budget provided, but mid-tier price options would be great!\n\nThe liquor will be for two batched cocktail options (Margarita and Cosmo) if that's helpful for gauging quantities.\n\nBest,\nIvy"
+  - send: "2 hours and even. but use the the original ask related to the types of alcohol the customer wants"
+    expect:
+      contains: ["Product total"]
+  - send: "Only propose alcoholic beverages. No need for any non-alcoholic drinks and mixers."
+  - send: "change the budget to 15 a person and change the service charge to 8% and delivery is free"
+    expect:
+      contains: ["$15 a person ($2,250 for 150 guests)", "bevvi-proposal-"]
+      not_contains: ["over the budget", "Minute Maid", "Topo Chico", "10x Ruinart", "Rosé"]
+      matches: "(?is)(?=.*service charge \\(8%\\))(?=.*Estimated delivery: \\$0\\.00)(?=.*10x [^\\n]*Champagne)(?=.*5x Haku)(?=.*Estimated grand total: \\$(1,?[6-9]\\d\\d|2,?[01]\\d\\d|2,?2[0-4]\\d)\\.)"
+      log_contains: ["[budget-change] $15 per person x 150 guests = $2250", "[budget-change] fitted"]
+  - send: "change the budget also to $20 a person.. now the total is $15 a person"
+    expect:
+      contains: ["$20 a person ($3,000 for 150 guests)", "bevvi-proposal-"]
+      log_contains: ["[budget-change] $20 per person x 150 guests = $3000", "[budget-change] fitted"]
+  - send: "Change the budget to $15 a perso,. not $20"
+    expect:
+      contains: ["$15 a person ($2,250 for 150 guests)", "bevvi-proposal-"]
+      not_contains: ["over the budget"]
+      log_contains: ["[budget-change] fitted"]
+  - send: "change the budget also to $14 a person.. now the total is $15 a person"
+    expect:
+      contains: ["$14 a person ($2,100 for 150 guests)", "bevvi-proposal-"]
+      not_contains: ["over the budget"]
+  - send: "what could we get for $30 a person?"
+    expect:
+      log_not_contains: ["[budget-change] fitted", "[budget-change] rebuilt"]

@@ -126,3 +126,18 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   picks; a count the customer gave and a product they named are kept, and over budget at their quantities the reply says by how
   much (functions.js over_budget_note, appended in code). Detail: fix-history.md Dec 8.
 
+
+## A budget change fits the current basket, in code (Dec 11)
+DC's email "Last Minute Request" (150 guests, $2,402.53 of drinks): "change the budget to 15 a person and change the service
+charge to 8% and delivery is free" applied the fees only (the fee step took the turn, the budget was dropped); "now the total is
+$20 a person" was read as a $20 budget; "Change the budget to $15 a person, not $20" got the same basket on a new PDF (the model
+called generate_proposal, which never re-prices). Now server.js BUDGET CHANGE ([budget-change], before the fee step, every
+channel's /chat): the fact reader's budget (per person x guests, or total) + the turn reader's intent; fees in the same message
+are applied first; budget-fees.js turns the all-in budget into product dollars at the customer's OWN fees (the builders use it
+too, input.fees); budget-fit.js fits the basket: counts, customer-named / picked lines, mixers, modifiers and Mi Campo stay,
+Rachel's own picks move to the best same-kind, same-size, in-stock product that fits (dearest line first going down; event
+ceilings going up); the PDF is remade when one was sent. Still over = said with the amount. Every refusal logs
+"[budget-change] NOT applied in code - <why>" and the model handles the message. New guests / hours in the message = the package
+is rebuilt (counts change). Why not always rebuild: on staging it gave a $23 sparkling and a $2.19 vodka, $590 under budget.
+Known gap (not fixed): buildPackage's budget fit does not check stock, so the stock step can put a fresh build over its budget.
+Scenarios 257 (email), 258 (Slack), 241; qa/unit/budget-fit.test.js, budget-fees.test.js.

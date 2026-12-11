@@ -1872,7 +1872,7 @@ function threadEventDate(sessionKey) {
   }
   return null;
 }
-async function callRachel({ sessionKey, message, context, format, gbrainContext, addressRule, email, onProposalGenerated, alreadyConfirmed }) {
+async function callRachel({ sessionKey, message, context, format, gbrainContext, addressRule, email, onProposalGenerated, alreadyConfirmed, scripted }) {
   // A message that is only a product list is built IN CODE (order-wording.js listItems -> custom_list; DC, Oct 28: "make
   // this behaviour deterministic"): the model never decides whether or how to build it, and the reply is composed in code
   // from the basket (list-reply.js). Not for email threads (their quote paths), an active event (guests: the LLM sizes it
@@ -1958,6 +1958,7 @@ async function callRachel({ sessionKey, message, context, format, gbrainContext,
       }
     }
   } catch (e) { console.log('[cheaper] not used (' + e.message + ')'); }
+  if (scripted) scriptedToolCall = scripted;   // decided by the caller ([budget-change])
   events.note({ handled_by: scriptedToolCall ? (scriptedToolCall.narrate ? 'code+llm' : 'code') : 'llm' });   // event log: who wrote this turn's reply
   const messages = sessions[sessionKey] || [];
   let channelNote = getChannelNote(format);
@@ -2132,7 +2133,7 @@ async function callRachel({ sessionKey, message, context, format, gbrainContext,
       if (saInput && saInput.intent === 'custom_list') {
         try {
           let prevB = []; try { prevB = JSON.parse(state.lastLineItems || '[]'); } catch (e) {}
-          const mg = require('./basket-merge.js').mergeEdit(prevB, JSON.parse(lineItems), message);
+          const mg = saInput._paramChange ? null : require('./basket-merge.js').mergeEdit(prevB, JSON.parse(lineItems), message);
           if (mg) {
             console.log('[basket-merge] edit turn — this build (' + JSON.parse(lineItems).length + ' line(s)) merged into the ' + prevB.length + '-line basket, not replacing it: ' + JSON.stringify(mg.log));
             lineItems = JSON.stringify(mg.items);
@@ -5877,6 +5878,7 @@ app.post('/chat', async (req, res) => {
     // replaced by the table's CTA; a real question stays and gets none (one question per turn).
     {
       const _jC = res.json.bind(res), turnMsg = message;
+      state.composedReplyTurn = false;   // set by [budget-change]: its reply is final, never re-composed as a list build
       res.json = (payload) => {
         try {
           if (payload && typeof payload.text === 'string' && !/^__/.test(turnMsg)) {
@@ -5896,7 +5898,7 @@ app.post('/chat', async (req, res) => {
             const subjQ = String((context && context.email_subject) || '');
             const emailQuote = !!((/^email-/.test(sessionKey) || subjQ) && /\b(quote|proposal|pdf|estimate)\b/i.test(turnMsg + ' ' + subjQ));
             if (emailQuote && evL && evL.ev && evL.ev.list_build && evL.actions.includes('generated_proposal')) console.log('[quote-pdf] the LLM generated its own proposal on an email quote turn — replaced by the reply and PDF built in code');
-            if (evL && evL.ev && evL.ev.list_build && !evL.actions.includes('placed_order') && (!evL.actions.includes('generated_proposal') || emailQuote)) {
+            if (evL && evL.ev && evL.ev.list_build && !st.composedReplyTurn && !evL.actions.includes('placed_order') && (!evL.actions.includes('generated_proposal') || emailQuote)) {
               let itL = []; try { itL = JSON.parse(st.lastLineItems || '[]'); } catch (e) {}
               if (itL.length) {
                 const cL = listReply.compose({ items: itL, unmatched: evL.unmatched, llmText: orig, codeNote: st.replyNote || '' });
@@ -8268,6 +8270,91 @@ app.post('/chat', async (req, res) => {
         state.proposalStep = 'date';
         message = state.savedEventDate || 'skip';
         pfHandled = true;
+      }
+    }
+    // BUDGET CHANGE on a built package = the package re-priced to it, in code, every channel; a proposal already sent is remade.
+    // Real (Dec 11, DC's email "Last Minute Request"): "change the budget to 15 a person and change the service charge to 8% and
+    // delivery is free" took the fee step below and the budget was dropped; "Change the budget to $15 a person, not $20" went to
+    // the model, which printed the same $2,402.53 basket on a new PDF (generate_proposal) and said it was over. The model reads
+    // the budget (fact reader) and what the message is (turn reader); the code fits the current basket to it (budget-fit.js: counts
+    // and the customer's own products kept). New guests / hours in the same message change the counts: the package is rebuilt.
+    if (!isInternalMsg && !pfHandled && !state.proposalStep && !state.orderStep && state.step === 'ready' && state.zip && !cartEmpty(state) && state.eventParams) {
+      const epB = state.eventParams, fB = (await FR.factsFor(message, { qa: isQA }).catch(() => null)) || {};
+      const ppB = +((fB.budget || {}).per_person) || 0, gB = +fB.guests || +epB.guests || +((state.eventMemo || {}).guests) || 0;
+      const totB = ppB ? Math.round(ppB * gB) : (+((fB.budget || {}).total) || 0);
+      if (ppB || (fB.budget && fB.budget.total)) {
+        const trB = await readTurn(sessionKey, message);
+        let namedB = []; try { namedB = JSON.parse(epB.named_products || '[]') || []; } catch (e) {}
+        const resizeB = (+fB.guests > 0 && +fB.guests !== +epB.guests) || (+fB.hours > 0 && +fB.hours !== +epB.hours);
+        const ownBrief = (fB.drink_types || []).length || (fB.cocktails || []).length || fB.serving_mix || fB.quantity_order;
+        const no = !trB ? 'no turn reading' : !(totB >= 150) ? (ppB && !gB ? 'no guest count for a per-person budget' : 'under the $150 minimum')
+          : fB.item_changes || (fB.adds || []).length || trB.ops.length ? 'the message also changes products'
+          : ownBrief ? 'the message describes its own event / order'
+          : !fB.budget_change ? 'the model read no budget change'
+          : readsIntent(trB, 'product_list', 'new_order', 'saved_basket', 'place_order', 'pick_option', 'cancel', 'address') ? 'the model read ' + trB.intents.join('+')
+          : readsIntent(trB, 'order_details') && ((trB.facts || {}).date || (trB.facts || {}).time) ? 'the message also gives delivery details'
+          : resizeB && !(namedB.length || epB.intent === 'menu_build') ? 'no event request to rebuild from' : '';
+        if (no) console.log('[budget-change] NOT applied in code — ' + no + ' (budget read: ' + JSON.stringify(fB.budget) + ')');
+        else {
+          const feeSaidB = applyFeeCommands(state, message, FR.feesShape(fB.fees));
+          const hB = +fB.hours || 0, sumB = () => { let l = []; try { l = JSON.parse(state.lastLineItems || '[]') || []; } catch (e) {} return Math.round(l.reduce((t, li) => t + (li.qty || li.quantity || 1) * (parseFloat(li.price) || 0), 0) * 100) / 100; };
+          const before = sumB(), usdB = n => '$' + Number(n).toLocaleString('en-US', { minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 });
+          console.log('[budget-change] ' + (ppB ? '$' + ppB + ' per person x ' + gB + ' guests = ' : '') + '$' + totB + ' — the ' + (resizeB ? 'package is rebuilt (new guests / hours)' : 'basket is fitted to it') + ' in code (product total was $' + before.toFixed(2) + ', fees ' + JSON.stringify(state.proposalOpts || {}) + ')');
+          state.composedReplyTurn = true;
+          let okB = false, urlB = '', pdfFail = false, swapsB = [];
+          try {
+            if (resizeB) {
+              const inpB = { intent: epB.intent || 'custom_list', zip: state.zip, email: email || '', budget: totB, _paramChange: { budget: totB, guests: +fB.guests || null, hours: hB || null } };
+              if (gB) inpB.guests = gB;
+              if (hB || epB.hours) inpB.hours = hB || epB.hours; else if (epB.drinks_per_person) inpB.drinks_per_person = epB.drinks_per_person;
+              if (epB.categories) inpB.categories = epB.categories;
+              if (namedB.length) inpB.named_products = namedB;
+              state.builtTotals = null;
+              await callRachel({ sessionKey, message, context, format, gbrainContext: '', addressRule: '', email, scripted: { name: 'ShoppingAgent', input: inpB } });
+              okB = !!state.builtTotals && !cartEmpty(state);
+            } else {
+              const targetB = require('./budget-fees.js').productBudget(totB, Object.assign({}, state.proposalOpts || {}, state.taxExempt ? { tax_exempt: true } : {}));
+              const bk0 = JSON.parse(state.lastLineItems || '[]');
+              const ft = await require('./budget-fit.js').fit(bk0, targetB, async (words, category, min, max) => {
+                const r = await callShoppingTool('product_query', { queries: [{ name: words, category: category === 'spirits' ? 'liquor' : category, limit: 40, min_price: Math.round(min * 100) / 100, max_price: Math.round(max * 100) / 100 }], zip: state.zip, email: 'line-resolve@getbevvi.com' });
+                return ((r && r.results) || []).flatMap(x => x.products || []);
+              }, { mixed: bk0.some(li => li && (li.category === 'mixer' || li.role === 'modifier')) });
+              swapsB = ft.swaps; okB = true;
+              if (swapsB.length) {
+                state.lastLineItems = JSON.stringify(ft.items);
+                packageCache[makeCacheKey(email, state.zip, state.lastFingerprint)] = state.lastLineItems;
+                state.shownOptions = null; events.action('updated_basket');
+                try { saveBasket(email, state.lastLineItems, '', format || 'slack').catch(() => {}); } catch (e) {}
+              }
+              state.eventParams = Object.assign({}, state.eventParams, { budget: totB });
+              saveFlowState();
+            }
+          } catch (e) { okB = false; console.log('[budget-change] error: ' + e.message); }
+          const itB = JSON.parse(state.lastLineItems || '[]');
+          if ((okB || feeSaidB) && state.lastProposalUrl) {
+            try { urlB = await quotePdf(state, itB, String(state.savedClientName || '').trim(), state.savedEventDate || '', 0); } catch (e) { pdfFail = true; console.log('[budget-change] PDF FAILED (basket kept, customer told): ' + e.message); }
+          }
+          const grandB = estimateFor(state, sumB()).grand, budB = ppB ? usdB(ppB) + ' a person (' + usdB(totB) + ' for ' + gB + ' guests)' : usdB(totB);
+          const over = Math.round((grandB - totB) * 100) / 100;
+          console.log('[budget-change] ' + (okB ? (resizeB ? 'rebuilt' : 'fitted, ' + swapsB.length + ' line(s) changed') : 'FAILED — basket unchanged') + ': product total $' + before.toFixed(2) + ' -> $' + sumB().toFixed(2) + ', grand total $' + grandB.toFixed(2) + ' vs budget $' + totB + (over > 0 ? ' — OVER by $' + over.toFixed(2) : ''));
+          const missB = okB && resizeB ? ((events.ctx() || {}).unmatched || []) : [];
+          const leadB = (okB ? (resizeB || swapsB.length ? 'Done — I re-priced the package to your budget of ' : 'Your budget is now ') + budB + (feeSaidB ? ', with ' + feeSaidB : '') + '.'
+              : (feeSaidB ? 'Done — ' + feeSaidB + '. ' : '') + 'I couldn\'t re-price the drinks to ' + budB + ' just now, so they are unchanged — please send the budget again in a moment.')
+            + (okB && gB ? ' The estimated total is ' + usdB(grandB) + ', about ' + usdB(Math.round(grandB / gB * 100) / 100) + ' a person with tax, service, tip and delivery.' : '')
+            + (okB && !resizeB && over < -Math.max(100, totB * 0.1) ? ' It comes in under the budget on purpose: every bottle is already at the top of what suits an event, and the remaining ~' + usdB(Math.round(-over)) + ' would only buy luxury bottles.' : '')
+            + (okB && over > 0 ? ' That is still ' + usdB(over) + ' over the budget — tell me if you\'d like fewer bottles or a line taken out.' : '')
+            + (missB.length ? ' Not available at this store right now: ' + missB.join(', ') + '.' : '')
+            + (swapsB.length ? '\n\nSwapped (same quantities):\n' + swapsB.map(w => '• ' + w.from.name + ' ($' + (parseFloat(w.from.price) || 0).toFixed(2) + ') → ' + w.qty + 'x ' + w.to.name + ' ($' + (parseFloat(w.to.price) || 0).toFixed(2) + ')').join('\n') : okB && !resizeB ? ' I left the drinks as they are.' : '');
+          if (okB && !urlB && !pdfFail && isProposalTrigger) {   // a first proposal asked for with the budget: the flow below makes it from the new basket
+            state.composedReplyTurn = false; state.proposalPrefix = leadB; saveFlowState();
+          } else {
+            saveFlowState();
+            const rB = leadB + '\n\n' + basketTotalsText(state, itB, format) + (urlB ? '\n\nYour updated PDF proposal is attached: ' + urlB : '')
+              + (pdfFail ? '\n\nI couldn\'t regenerate the PDF just now — reply "send the proposal" and I\'ll try again.' : '')
+              + (urlB ? '' : '\n\nWould you like to place the order, get a PDF proposal, or make any changes?');
+            return res.json({ text: rB, response: rB });
+          }
+        }
       }
     }
     // Tax set to $0 ("the tax should be 0", "Estimated tax (10%): $79.16 is 0", "tax exempt") and the delivery address

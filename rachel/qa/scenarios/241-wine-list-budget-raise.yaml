@@ -17,5 +17,5 @@ turns:
   - send: "increase the budget to $600"
     expect:
       not_contains: ["La Scolca"]
-      log_contains: ["PARAM-CHANGE OVERRIDE", "better-fit retry skipped for \"white wine\" — a generic line keeps its $76.67 price target"]
+      log_contains: ["[budget-change] fitted"]
       log_not_contains: ["ALTERNATIVE for \"white wine\""]

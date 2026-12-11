@@ -859,7 +859,7 @@ async function executeTool(name, input) {
     const result = await buildPackage({
       guests: input.guests, hours: input.hours,
       drinks_per_person: input.drinks_per_person || 0,
-      total_budget: input.budget || (input.category_splits ? 999999 : undefined),
+      total_budget: input.budget || (input.category_splits ? 999999 : undefined), fees: input.fees || null,
       package_type: effectivePkgType,
       kitchen_location: loc.kitchen,
       zip: input.zip || '',
@@ -935,7 +935,7 @@ async function executeTool(name, input) {
     const swaps = [];
     if (input.budget && input.budget > 0) {
       const items = JSON.parse(result.line_items || '[]');
-      const productBudget = Math.round((input.budget - 25) / 1.25 * 100) / 100;
+      const productBudget = require(RACHEL_DIR + '/budget-fees.js').productBudget(input.budget, input.fees);
       const currentTotal = items.reduce(function(sum, p) { return sum + p.qty * p.price; }, 0);
       const remaining = productBudget - currentTotal;
       if (remaining > 30 && items.length > 0) {
@@ -1082,7 +1082,7 @@ async function executeTool(name, input) {
       console.log('[buildPackage] ' + supply.text + ' (' + input.guests + ' guests, ' + (input.hours || '?') + 'h, total drinks ' + result.total_drinks + ')');
     } catch (e) { console.error('[buildPackage] supply check error:', e.message); }
     const finalTotal = parseFloat(result.product_total || 0);
-    const productBudgetFinal = input.budget ? Math.round((input.budget - 25) / 1.25 * 100) / 100 : 0;
+    const productBudgetFinal = input.budget ? require(RACHEL_DIR + '/budget-fees.js').productBudget(input.budget, input.fees) : 0;
     const utilizationPct = productBudgetFinal > 0 ? Math.round(finalTotal / productBudgetFinal * 100) : 100;
     const budgetNote = utilizationPct < 90 && productBudgetFinal - finalTotal > 100 && input.budget > 200
       ? 'Comes in under budget on purpose: every bottle is already at the top of what suits an event, and the remaining ~$' + Math.round(productBudgetFinal - finalTotal) + ' would only buy luxury bottles. State this plainly as part of the package — do not offer to spend it, rebuild, or ask a question about it.'
@@ -1147,7 +1147,7 @@ async function executeTool(name, input) {
       // itself already correctly prioritizes drinks_per_person regardless).
       hours: input.hours || (input.drinks_per_person ? 0 : 2),
       drinks_per_person: input.drinks_per_person || 0,
-      total_budget: input.budget || 999999,
+      total_budget: input.budget || 999999, fees: input.fees || null,
       package_type: 'CUSTOM',
       serving_mix: input.serving_mix || '',   // cocktail events are built here
       kitchen_location: loc.kitchen,
@@ -1166,7 +1166,7 @@ async function executeTool(name, input) {
     // Price scaling: keep quantities, upgrade products to fill budget
     if (input.budget && input.budget > 0) {
       const items = JSON.parse(result.line_items || '[]');
-      const productBudget = Math.round((input.budget - 25) / 1.25 * 100) / 100;
+      const productBudget = require(RACHEL_DIR + '/budget-fees.js').productBudget(input.budget, input.fees);
       const currentTotal = items.reduce(function(sum, p) { return sum + p.qty * p.price; }, 0);
       const remaining = productBudget - currentTotal;
 

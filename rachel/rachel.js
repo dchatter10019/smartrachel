@@ -444,6 +444,11 @@ async function executeTool(toolName, toolInput, onPackageBuilt, channelFormat, o
             if (n) console.log('[bottle-price] product_query: ' + n + ' ' + k + ' search(es) capped at $' + bp.max + ' a bottle');
           }
         }
+        // The fees the customer set ("service 8%, delivery free") size the product budget (budget-fees.js, Dec 11).
+        if (saInput.intent === 'custom_list' || saInput.intent === 'menu_build') {
+          delete saInput.fees;
+          if (sessionState && sessionState.proposalOpts && Object.keys(sessionState.proposalOpts).length) saInput.fees = sessionState.proposalOpts;
+        }
         // PARAM-CHANGE OVERRIDE: when the customer's message only changes ONE parameter
         // (budget / guests / hours), rebuild from the persisted eventParams VERBATIM and
         // apply just that change. The LLM only relays the new value. Real bug: on

@@ -1,0 +1,16 @@
+name: slack-budget-change
+# Dec 11: the same [budget-change] step on Slack with a menu_build package and no proposal sent yet (257 = the email).
+fresh: true
+tags: [events]
+turns:
+  - send: "reset"
+  - send: "yes"
+  - send: "11 Madison Ave, New York, NY 10010"
+  - send: "Wine and beer for 60 guests, 3 hours, $2,000 budget, mostly wine"
+    expect:
+      contains: ["Product total"]
+  - send: "actually make the budget $1,200"
+    expect:
+      contains: ["budget of $1,200"]
+      not_contains: ["over the budget", "bevvi-proposal-"]
+      log_contains: ["[budget-change] $1200", "[budget-change] fitted"]

@@ -406,7 +406,7 @@ async function buildPackage(iv) {
   var servingMix=null;
   try { servingMix=typeof iv.serving_mix==="string"?(iv.serving_mix?JSON.parse(iv.serving_mix):null):(iv.serving_mix||null); } catch(e){ servingMix=null; }
 
-  var productBudget = isQuoteMode ? 0 : Math.round(((totalBudget - 25) / 1.25) * 100) / 100;
+  var productBudget = isQuoteMode ? 0 : require('./budget-fees.js').productBudget(totalBudget, iv.fees);   // at the customer's own fees (Dec 11)
 
   var NOT_PREFERRED = ["woodbridge","meiomi","robert mondavi private selection","cook's","cooks","simi","j. roget","caymus","cakebread","opus one","silver oak","far niente","duckhorn","stag's leap","stags leap"];
   var PREFERRED = ["moet & chandon","moet and chandon","dom perignon","veuve clicquot","krug","ruinart","mercier",
@@ -2579,7 +2579,7 @@ async function buildPackage(iv) {
     // Over the budget at the customer's own quantities (kept, Dec 8): said in code under the reply (rachel.js -> replyNote).
     over_budget_note:(function(){
       if (isQuoteMode||!(totalBudget>0)||!lineItems.some(function(l){return !!l.customer_qty;})) return '';
-      var estT=Math.round((pt*1.25+25)*100)/100;
+      var estT=require('./budget-fees.js').grandTotal(pt, iv.fees);
       if (!(pt>productBudget+0.5)||!(estT>totalBudget)) return '';
       console.log('[buildPackage] over budget at the customer\'s quantities: estimated $'+estT.toFixed(2)+' vs budget $'+totalBudget+' — said in the reply');
       return 'Heads-up: at the quantities you asked for, the estimated total is about $'+Math.round(estT).toLocaleString('en-US')+' — about $'+Math.round(estT-totalBudget).toLocaleString('en-US')+' over your $'+Math.round(totalBudget).toLocaleString('en-US')+' budget. I kept your quantities; tell me if you\'d like cheaper picks for any line, or fewer of anything.';
