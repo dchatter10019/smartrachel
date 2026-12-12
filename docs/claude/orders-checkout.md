@@ -151,4 +151,6 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   BEVVI-AI-INFO-20261212-160652 (Foodie For All, tip capped at $50 on $1,940.90) sent tipAmt 50 with tipPct 3 (rounded) and
   the payment link showed $58.23. shopping-agent place_order now sends a whole percent only when it reproduces the tip to the
   cent, else the exact percent to 4 decimals (logged "[place_order] tipPct ..."). Default 5% orders are unchanged.
-  Whether the backend keeps a fractional tipPct is unverified until a real order sends one.
+  VERIFIED Dec 12 (BEVVI-AI-INFO-20261212-162619, tipAmt 50 / tipPct 2.5761): the backend ROUNDS tipPct to a whole percent and
+  ignores tipAmt — the link still showed $58.23. A dollar tip that is not a whole percent cannot be charged exactly until the
+  backend honors tipAmt (or a decimal tipPct). Raised with DC.
