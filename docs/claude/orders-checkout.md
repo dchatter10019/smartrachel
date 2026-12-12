@@ -153,4 +153,7 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
   cent, else the exact percent to 4 decimals (logged "[place_order] tipPct ..."). Default 5% orders are unchanged.
   VERIFIED Dec 12 (BEVVI-AI-INFO-20261212-162619, tipAmt 50 / tipPct 2.5761): the backend ROUNDS tipPct to a whole percent and
   ignores tipAmt — the link still showed $58.23. A dollar tip that is not a whole percent cannot be charged exactly until the
-  backend honors tipAmt (or a decimal tipPct). Raised with DC.
+  backend honors tipAmt (or a decimal tipPct). Raised with DC. So place_order sends a whole tipPct again (Math.round, as
+  before) and, for a client tip cap (client-fee-rules.js capTip with the product total), the largest whole percent at or under
+  the cap (DC, Dec 12: "calculate a number that doesn't exceed $50"): $1,940.90 -> 2% = $38.82. PDF, chat / email summaries,
+  budget math and the order all use the same number; label "Tip (2%, capped at $50)".

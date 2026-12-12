@@ -62,7 +62,7 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
 ## Client fee rules (Dec 11)
 DC: "if the Company Name is Foodie For All, always set the Service Charge as 8% and cap the tip to $50". rachel/client-fee-rules.js
 holds the per-client rules (RULES; match on the stored client / company name, case / punctuation / Inc-LLC ignored). Applied in code
-at every fee computation: generate-proposal.js proposalTotals (PDF, items file, connector proposal; label "Tip (capped at $50)"),
+at every fee computation: generate-proposal.js proposalTotals (PDF, items file, connector proposal; label "Tip (2%, capped at $50)"; Dec 12: the capped tip is the largest WHOLE percent of the product total at or under the cap, because Bevvi's checkout charges a rounded tipPct and ignores tipAmt — see orders-checkout.md),
 budget-fees.js (budget fits / builds; fees.client_name), server.js estimateFor / orderFeesFor / tipFor / email order (client =
 savedClientName or the order's company_name), and shopping-agent place_order (client_name / company_name: every caller incl. the
 connector). The rule beats a typed fee: service is always its rate; a tip under the cap stays. Logs: [client-fees]. Scenario 259.

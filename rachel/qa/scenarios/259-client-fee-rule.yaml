@@ -1,6 +1,7 @@
 name: client-fee-rule
 # DC, Dec 11: "if the Company Name is Foodie For All, always set the Service Charge as 8% and cap the tip to $50"
-# (client-fee-rules.js). The 10% the customer typed loses to the rule; the 5% tip ($100+) is capped at $50 on the PDF and in chat.
+# (client-fee-rules.js). The 10% the customer typed loses to the rule; the 5% tip ($100+) is capped at $50 on the PDF and in chat —
+# as the largest whole percent at or under $50 (DC, Dec 12: Bevvi's checkout charges a whole percent; 24 bottles ~$1,000-1,300 -> 3-4%).
 fresh: true
 tags: [proposals]
 turns:
@@ -13,9 +14,10 @@ turns:
   - send: "make it a proposal for Foodie For All, event date December 20, service charge 10%"
     expect:
       contains: ["bevvi-proposal-foodie-for-all-"]
-      pdf_contains: ["Foodie For All", "Service charge (8%)", "Tip (capped at $50)"]
+      pdf_contains: ["Foodie For All", "Service charge (8%)", "capped at $50)"]
       pdf_not_contains: ["Service charge (10%)"]
       log_contains: ["[client-fees] Foodie For All"]
   - send: "show me my basket"
     expect:
-      contains: ["Service charge (8%)", "Tip (capped at $50): $50.00"]
+      contains: ["Service charge (8%)", "capped at $50): $"]
+      not_contains: ["capped at $50): $50.00"]

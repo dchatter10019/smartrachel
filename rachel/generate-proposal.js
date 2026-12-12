@@ -107,12 +107,12 @@ function proposalTotals(proposal, items) {
   // A client's standing fee rule (client-fee-rules.js, DC Dec 11): its service rate always; the tip never above its cap.
   const CR = require('./client-fee-rules.js'), rule = CR.ruleFor(proposal.client_name, proposal.company_name);
   const svcR = rule && rule.service_rate != null ? rule.service_rate : svcR0;
-  let tip = tipAmt != null ? r2(tipAmt) : r2(productTotal * tipR), tipCapped = false;
-  if (rule) { const c = CR.capTip(tip, rule); tip = c.tip; tipCapped = c.capped; if (svcR !== svcR0 || tipCapped) console.log('[client-fees] ' + rule.client + ': service ' + pctLabel(svcR) + (tipCapped ? ', tip capped at $' + rule.tip_cap : '')); }
+  let tip = tipAmt != null ? r2(tipAmt) : r2(productTotal * tipR), tipCapped = false, tipPct = null;
+  if (rule) { const c = CR.capTip(tip, rule, productTotal); tip = c.tip; tipCapped = c.capped; tipPct = c.pct; if (svcR !== svcR0 || tipCapped) console.log('[client-fees] ' + rule.client + ': service ' + pctLabel(svcR) + (tipCapped ? ', tip ' + tipPct + '% = $' + tip.toFixed(2) + ' (capped at $' + rule.tip_cap + ')' : '')); }
   const tax = r2(productTotal * taxR), service = r2(productTotal * svcR);
   return { productTotal, effectiveTaxRate: taxR, tax, service, tip, delivery, grandTotal: r2(productTotal + tax + service + tip + delivery),
     taxLabel: proposal.tax_exempt ? 'Estimated tax (0%)' : 'Estimated tax (' + pctLabel(taxR) + ')',
-    serviceLabel: 'Service charge (' + pctLabel(svcR) + ')', tipLabel: tipCapped ? CR.capLabel(rule) : tipAmt != null ? 'Tip (flat)' : 'Tip (' + pctLabel(tipR) + ')' };
+    serviceLabel: 'Service charge (' + pctLabel(svcR) + ')', tipLabel: tipCapped ? CR.capLabel(rule, tipPct) : tipAmt != null ? 'Tip (flat)' : 'Tip (' + pctLabel(tipR) + ')' };
 }
 
 function generateHTML(proposal) {

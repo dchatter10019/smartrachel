@@ -21,10 +21,12 @@ const tipOf = (pt, f) => num(f.tip_amount) ?? pt * (num(f.tip_rate) ?? 0.05);
 function productBudget(total, fees) {
   const f = withRule(fees); let pt = Math.max(0, r2((total - parts(f).flat) / parts(f).rate));
   if (num(f.tip_cap) != null && tipOf(pt, f) > f.tip_cap) { const p = parts(f, true); pt = Math.max(0, r2((total - p.flat) / p.rate)); }
-  return pt;
+  return pt;   // with a capped tip the whole-percent tip is at or under the cap: the grand total stays within the budget
 }
 function grandTotal(productTotal, fees) {
   const f = withRule(fees), capped = num(f.tip_cap) != null && tipOf(productTotal, f) > f.tip_cap, p = parts(f, capped);
+  // The capped tip is a whole percent at or under the cap (client-fee-rules.js capTip), as the PDF and the order charge it.
+  if (capped) return r2(productTotal * p.rate + (num(f.delivery_fee) ?? 25) + require('./client-fee-rules.js').capTip(tipOf(productTotal, f), { tip_cap: f.tip_cap }, productTotal).tip);
   return r2(productTotal * p.rate + p.flat);
 }
 module.exports = { productBudget, grandTotal };

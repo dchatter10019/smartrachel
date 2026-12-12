@@ -1255,10 +1255,10 @@ function orderFeesFor(state) {
 }
 function tipFor(state, base) {
   const t = tipFor0(state, base), rule = require('./client-fee-rules.js').ruleFor(clientOfState(state));
-  const c = require('./client-fee-rules.js').capTip(t.tip, rule);
+  const c = require('./client-fee-rules.js').capTip(t.tip, rule, base);
   if (!c.capped) return t;
-  console.log('[client-fees] ' + rule.client + ': tip $' + t.tip.toFixed(2) + ' capped at $' + rule.tip_cap);
-  return { tip: c.tip, label: require('./client-fee-rules.js').capLabel(rule), choice: t.choice, capped: true };
+  console.log('[client-fees] ' + rule.client + ': tip $' + t.tip.toFixed(2) + ' -> ' + c.pct + '% = $' + c.tip.toFixed(2) + ' (capped at $' + rule.tip_cap + ', whole percent)');
+  return { tip: c.tip, label: require('./client-fee-rules.js').capLabel(rule, c.pct), choice: t.choice, capped: true };
 }
 function tipFor0(state, base) {
   const c = (state.orderData && state.orderData.tipChoice) || state.savedTipChoice || null;
@@ -5844,9 +5844,9 @@ app.post('/chat', async (req, res) => {
         }
         const pt = QE.total(oItems);
         const OFe = orderFeesFor(state), tipE = od.tip || OFe.tipChoice;   // fees the customer set in this thread (orderFeesFor)
-        const tipCE = require('./client-fee-rules.js').capTip(tipE ? (tipE.amount != null ? tipE.amount : Math.round(pt * tipE.pct) / 100) : Math.round(pt * 5) / 100, OFe.rule);
+        const tipCE = require('./client-fee-rules.js').capTip(tipE ? (tipE.amount != null ? tipE.amount : Math.round(pt * tipE.pct) / 100) : Math.round(pt * 5) / 100, OFe.rule, pt);
         const tipAmt = tipCE.tip;   // a client's standing tip cap (client-fee-rules.js)
-        const tipLabel = tipCE.capped ? require('./client-fee-rules.js').capLabel(OFe.rule) : tipE ? (tipE.amount != null ? 'Tip' : 'Tip (' + tipE.pct + '%)') : 'Tip (5%)';
+        const tipLabel = tipCE.capped ? require('./client-fee-rules.js').capLabel(OFe.rule, tipCE.pct) : tipE ? (tipE.amount != null ? 'Tip' : 'Tip (' + tipE.pct + '%)') : 'Tip (5%)';
         if (OFe.custom) console.log('[email-order] fees the customer set: delivery $' + OFe.delivery.toFixed(2) + ', service ' + OFe.servicePct + '%' + (!od.tip && OFe.tipChoice ? ', tip ' + tipText(OFe.tipChoice) : ''));
         const nm = String(od.name).trim().split(/\s+/);
         let r = null;

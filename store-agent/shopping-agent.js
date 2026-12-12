@@ -1723,15 +1723,12 @@ async function executeTool(name, input) {
       const serviceChargeAmt = Math.round(productTotal * (serviceChargePct / 100) * 100) / 100;
       // tip_amount 0 is the customer's "no tip", not a missing value (|| turned it into 5%).
       const tipAmt0 = (typeof input.tip_amount === 'number' && input.tip_amount >= 0) ? input.tip_amount : Math.round(productTotal * 0.05 * 100) / 100;
-      const tipAmt = require(RACHEL_DIR + '/client-fee-rules.js').capTip(tipAmt0, feeRule).tip;
-      if (tipAmt !== Math.round(tipAmt0 * 100) / 100) console.log('[place_order] [client-fees] ' + feeRule.client + ': tip $' + tipAmt0 + ' capped at $' + tipAmt);
-      // Bevvi's checkout page charges tipPct x product total, not tipAmt (Dec 12, BEVVI-AI-INFO-20261212-160652: tipAmt 50 sent
-      // with tipPct 3 -> the payment link showed $58.23). A whole percent only when it gives the same tip to the cent; else
-      // the exact percent (4 decimals) so the link charges the dollar tip.
-      const tipPctWhole = productTotal > 0 ? Math.round((tipAmt / productTotal) * 100) : 5;
-      const tipPct = productTotal > 0 && Math.abs(Math.round(productTotal * tipPctWhole) / 100 - tipAmt) > 0.005
-        ? Math.round((tipAmt / productTotal) * 1000000) / 10000 : tipPctWhole;
-      if (tipPct !== tipPctWhole) console.log('[place_order] tipPct ' + tipPct + ' (exact for tip $' + tipAmt.toFixed(2) + ' on $' + productTotal.toFixed(2) + '; whole ' + tipPctWhole + '% would charge $' + (Math.round(productTotal * tipPctWhole) / 100).toFixed(2) + ')');
+      // Bevvi's checkout charges tipPct (a whole percent; the backend rounds it and ignores tipAmt — verified Dec 12,
+      // BEVVI-AI-INFO-20261212-162619). A client's tip cap is the largest whole percent at or under the cap (capTip with the total).
+      const tipC = require(RACHEL_DIR + '/client-fee-rules.js').capTip(tipAmt0, feeRule, productTotal);
+      const tipPct = productTotal > 0 ? tipC.pct : 5;
+      const tipAmt = feeRule && productTotal > 0 ? Math.round(productTotal * tipPct) / 100 : tipC.tip;   // what the checkout will charge
+      if (feeRule && tipAmt !== Math.round(tipAmt0 * 100) / 100) console.log('[place_order] [client-fees] ' + feeRule.client + ': tip $' + tipAmt0 + ' -> ' + tipPct + '% = $' + tipAmt.toFixed(2) + ' (cap $' + feeRule.tip_cap + ', whole percent)');
       // Delivery charge (DC, Nov 10): sent on every order; $25 unless the caller passes one (0 = free delivery).
       const dcIn = [input.delivery_charge, input.delivery_fee].map(v => (typeof v === 'string' && v.trim() !== '') ? Number(v.replace(/[$,\s]/g, '')) : v).find(v => typeof v === 'number' && isFinite(v) && v >= 0);
       const deliveryCharge = dcIn !== undefined ? Math.round(dcIn * 100) / 100 : 25;
