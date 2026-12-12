@@ -147,3 +147,8 @@ Moved verbatim from CLAUDE.md on 2026-12-05 (original order kept). Rules and the
 - QA dry run logs both: `[QA] place_order dry run ... | company "..." | deliveryDateTimeToDisplay "..."`.
   Scenarios 250 / 251 (chat), 252 (email); connector: ops/tests/mcp_connector_test.py.
 - The name step now takes the fact reader's contact name ("Jordan Smith. Company: Acme Corp" was saved whole as the name).
+- tipPct vs tipAmt (Dec 12): Bevvi's checkout page charges createCorpOrder's tipPct x product total, not tipAmt.
+  BEVVI-AI-INFO-20261212-160652 (Foodie For All, tip capped at $50 on $1,940.90) sent tipAmt 50 with tipPct 3 (rounded) and
+  the payment link showed $58.23. shopping-agent place_order now sends a whole percent only when it reproduces the tip to the
+  cent, else the exact percent to 4 decimals (logged "[place_order] tipPct ..."). Default 5% orders are unchanged.
+  Whether the backend keeps a fractional tipPct is unverified until a real order sends one.
