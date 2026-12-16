@@ -1,0 +1,19 @@
+name: email-forward-date-client
+# Dec 15, DC's forward of ezCater's "Last Minute Request-Alphabet Inc-Concierge Request" (*Date:* 12/16, "Google/Alphabet
+# Inc."): "create the proposal." got "What is the event date?" and the PDF was billed to "Last Minute" (the subject guess).
+# The model read both on the first email (fact reader -> eventMemo); the proposal must use them and ask nothing.
+fresh: true
+tags: [email, proposal]
+format: plain
+context: {email_subject: "Fwd: Last Minute Request-Alphabet Inc-Concierge Request", user_name: "QA Tester"}
+turns:
+  - send: "reset"
+  - send: "Can you take care of this request?  I am over 21. Beer and wine about even, budget $15 a person, 2 hours.\n\n---------- Forwarded message ---------\nFrom: specialtyservices@ezcater.com <specialtyservices@ezcater.com>\nSubject: Last Minute Request-Alphabet Inc-Concierge Request\n\nHi All,\n\nI wanted to flag a somewhat last-minute request we received for\nGoogle/Alphabet Inc. for tomorrow.\n\n*Customer Details:*\n\n   -\n\n   *Name:* Sandhya Dasu\n   -\n\n   *Phone:* 408-242-8133\n   -\n\n   *Address:* 1170 Bordeaux Drive, Sunnyvale, CA 94089\n   -\n\n   *Request:* Beer and wine\n   -\n\n   *Date:* 12/16\n   -\n\n   *Time:* 2:00 PM\n   -\n\n   *Headcount:* 20\n\nThanks so much for your help!"
+    expect:
+      contains: ["Product total"]
+  - send: "create the proposal."
+    expect:
+      contains: ["bevvi-proposal-", "December 16"]
+      not_contains: ["What is the event date", "Last Minute", "client or company name"]
+      pdf_not_contains: ["Last Minute"]
+      matches: "(?i)client: (?:google|alphabet)"

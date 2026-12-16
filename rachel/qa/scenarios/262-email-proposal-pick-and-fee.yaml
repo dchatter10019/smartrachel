@@ -20,8 +20,8 @@ turns:
       log_contains: ["basket NOT saved — a pick list"]
   - send: "can you create a proposal for Mionetto Prosecco — 750 mL?"
     expect:
-      # (the first email may already have built Mionetto x36; "client name?" here is the Dec 15 client-from-thread work, 261)
-      not_contains: ["La Marca Prosecco - 750", "1x La Marca"]
+      # (the first email may already have built Mionetto x36; the client comes from the forward — Dec 15 work, 261)
+      not_contains: ["La Marca Prosecco - 750", "1x La Marca", "client or company name"]
   - send: "Can you create a proposal for Santa Margherita Prosecco Superiore DOCG Brut\n— 750 mL?"
     expect:
       not_contains: ["Client: Santa Margherita", "client or company name"]

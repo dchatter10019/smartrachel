@@ -6,7 +6,7 @@
 // gather(emails, ctx) -> facts
 //   emails: email-body.js customerEmails() — the customer side of the whole thread (every Gmail thread of the session,
 //           forwards and the history the first email quotes included), NEWEST first, each { text, sent, current }.
-//   ctx:    { subject, senderName, senderEmail }
+//   ctx:    { subject, senderName, senderEmail, modelClient }
 //   facts:  { address, eventDate, client, contactName, contactEmail, phone, window, instructions, bottlePrice, items }
 //           each { value, from } ('this email' | 'N email(s) back'), absent when the thread doesn't say it.
 //           Newest statement wins (a later "the date is now Nov 20" beats the first email), except items: the FIRST email
@@ -53,6 +53,9 @@ function gather(emails, ctx = {}) {
     if (lines.length >= 2) { f.items = { value: lines.slice(0, 60).join('\n'), from: fromLabel(k, list[k]), count: lines.length }; break; }
   }
   // The client: a "Client:" line, else the subject, else the forwarded sender's company (never a Bevvi sender's name).
+  // The model's reading (ctx.modelClient: the fact reader's client, server.js eventMemo) beats the subject guess (Dec 15:
+  // "Last Minute Request-Alphabet Inc-Concierge Request" -> "Last Minute"; the model read "Alphabet Inc").
+  if (!f.client && ctx.modelClient) f.client = { value: String(ctx.modelClient).trim(), from: 'the model\'s reading' };
   if (!f.client) {
     const sc = ES.clientFromSubject(ctx.subject || '');
     if (sc) f.client = { value: sc, from: 'the subject' };

@@ -35,4 +35,10 @@ const lt = SB.listText('qa-a@getbevvi.com');
 assert.ok(/\*Gala\*.*event: 80 guests, 3 hours, budget \$2,500, December 17, 2026 at 6:00 PM - 9:00 PM/.test(lt), lt); n++;
 assert.ok(/\*Plain\*(?!.*event:)/.test(lt.split('\n').find(l => /Plain/.test(l))), lt); n++;
 assert.ok(/event: 80 guests/.test(SB.choiceText('qa-a@getbevvi.com'))); n++;
+// The fact reader's client is kept in the memo (Dec 15: the ezCater forward named "Google/Alphabet Inc."; the subject
+// guess "Last Minute" was billed) — never Bevvi, and not part of the saved event.
+const stC = {}; eq(B.remember(stC, { client: 'Alphabet Inc', event_date: 'December 16, 2026' }, ED.normalizeEventDate).sort(), ['client', 'event_date']);
+eq(stC.eventMemo.client, 'Alphabet Inc'); eq(B.eventOf(stC), { date: 'December 16, 2026' });
+eq(B.remember(stC, { client: 'Google' }), ['client']); eq(stC.eventMemo.client, 'Google');
+eq(B.remember({}, { client: 'Bevvi' }), []);
 console.log('basket-event: ' + n + ' checks passed');

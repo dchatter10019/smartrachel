@@ -10,6 +10,7 @@
 //     messages, server.js; budget per person x guests when no total).
 //   date: state.savedEventDate (proposal date / thread) -> eventParams.event_date -> eventMemo.event_date.
 //   time: eventMemo.event_time (the fact reader: "6-9pm" -> "6:00 PM - 9:00 PM").
+//   eventMemo.client (the fact reader's client) is not part of the saved event; server.js uses it for the proposal / thread facts.
 const pos = v => { const n = parseFloat(String(v == null ? '' : v).replace(/[$,]/g, '')); return isFinite(n) && n > 0 ? n : 0; };
 
 function eventOf(state) {
@@ -85,6 +86,9 @@ function remember(state, f, eventDateNorm) {
     put('event_date', d);
   }
   if (typeof f.event_time === 'string' && f.event_time.trim()) put('event_time', f.event_time.trim().slice(0, 40));
+  // The client the model read (Dec 15, DC's ezCater forward "Last Minute Request-Alphabet Inc-Concierge Request": the
+  // subject guess "Last Minute" was billed while the model had read "Alphabet Inc"). server.js lets it beat a subject guess.
+  if (typeof f.client === 'string' && f.client.trim() && !/^bevvi$/i.test(f.client.trim())) put('client', f.client.trim().slice(0, 80));
   if (ch.length) { em.at = Date.now(); state.eventMemo = em; }
   return ch;
 }

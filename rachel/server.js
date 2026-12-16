@@ -2535,7 +2535,7 @@ app.post('/chat', async (req, res) => {
       try {
         const TF = require('./thread-facts.js');
         await confirmDates((EMAIL_THREAD_EMAILS.get(String(session_id)) || []).map(e => e.text), isQA);
-        const facts = TF.gather(EMAIL_THREAD_EMAILS.get(String(session_id)), { subject: context && context.email_subject, senderName: context && context.user_name, senderEmail: context && context.user_email });
+        const facts = TF.gather(EMAIL_THREAD_EMAILS.get(String(session_id)), { subject: context && context.email_subject, senderName: context && context.user_name, senderEmail: context && context.user_email, modelClient: ((getState(String(session_id)).eventMemo || {}).client) || '' });
         EMAIL_THREAD_FACTS.set(String(session_id), facts);
         const ks = Object.keys(facts);
         if (ks.length) console.log('[thread-facts] ' + ks.map(k => k + (k === 'items' ? ' (' + facts.items.count + ')' : '') + ' [' + facts[k].from + ']').join(', '));
@@ -2920,7 +2920,16 @@ app.post('/chat', async (req, res) => {
   if (!/^__/.test(String(message || ''))) FR.factsFor(message, { qa: isQA }).then(f => {
     // The event this conversation is for (guests, hours, budget, date, time) — kept for a saved basket (basket-event.js; DC, Dec 3).
     try { const stEM = getState(sessionKey), chEM = require('./basket-event.js').remember(stEM, f, require('./event-date.js').normalizeEventDate);
-      if (chEM.length) { saveFlowState(); console.log('[event-memo] from the message: ' + chEM.map(k => k + '=' + JSON.stringify(stEM.eventMemo[k])).join(', ')); } } catch (e) {}
+      if (chEM.length) { saveFlowState(); console.log('[event-memo] from the message: ' + chEM.map(k => k + '=' + JSON.stringify(stEM.eventMemo[k])).join(', ')); }
+      // The client the model read beats a client the CODE guessed (the thread pre-fill from the subject, or an earlier model
+      // reading); a client the conversation set (a proposal answer, "change the company to X") is never overwritten.
+      // Real (Dec 15, DC's ezCater forward "Last Minute Request-Alphabet Inc-Concierge Request"): the subject guess
+      // "Last Minute" was billed on the PDF while the model had read "Alphabet Inc".
+      const mC = chEM.includes('client') && stEM.eventMemo.client, tpM = stEM.threadPrefill || (stEM.threadPrefill = {});
+      if (mC && stEM.savedClientName !== mC && (!stEM.savedClientName || stEM.savedClientName === tpM.client || stEM.savedClientName === tpM.modelClient)) {
+        console.log('[event-memo] client: the model read ' + JSON.stringify(mC) + (stEM.savedClientName ? ', the code guessed ' + JSON.stringify(stEM.savedClientName) + ' — the model decides' : ''));
+        stEM.savedClientName = tpM.modelClient = mC; saveFlowState();
+      } } catch (e) {}
   }).catch(() => null);
   // EDIT READER (edit-reader.js, DC Nov 14): the model reads basket changes; started here, used at the EDIT READER block.
   const ER = require('./edit-reader.js');
@@ -5936,10 +5945,14 @@ app.post('/chat', async (req, res) => {
                   // The sender's own name only for a customer writing for themselves — never a Bevvi forwarder (Nov 13: the
                   // Eterra Kitchen quote was billed to "Dipanjan Chatterjee").
                   const senderC = EO.isStaff(email) ? '' : String((context && context.user_name) || '').trim();
-                  const client = st.savedClientName || ES.clientLabeledIn(st.originalRequest || message) || ES.clientFromSubject(st.emailSubject || subj) || fwdC || senderC || '';
+                  // the model's reading (eventMemo) beats a client the code guessed from the subject (Dec 15, "Last Minute")
+                  const emQ = st.eventMemo || {}, guessedQ = !st.savedClientName || st.savedClientName === (st.threadPrefill || {}).client;
+                  if (emQ.client && guessedQ && st.savedClientName !== emQ.client) console.log('[quote-pdf] client from the model\'s reading: ' + JSON.stringify(emQ.client) + (st.savedClientName ? ' (the code guessed ' + JSON.stringify(st.savedClientName) + ' — the model decides)' : ''));
+                  const client = (emQ.client && guessedQ ? emQ.client : st.savedClientName) || ES.clientLabeledIn(st.originalRequest || message) || ES.clientFromSubject(st.emailSubject || subj) || fwdC || senderC || '';
                   if (!st.savedClientName && fwdC && client === fwdC) console.log('[quote-pdf] client from the forwarded email\'s company: ' + JSON.stringify(fwdC));
                   let eventDate = require('./event-date.js').findEventDateIn(turnMsg);   // not cta.DATE_RE: "Sun" Cruiser was a date
-                  if (eventDate) console.log('[quote-pdf] event date read from the email: ' + JSON.stringify(eventDate));
+                  if (!eventDate && emQ.event_date) { eventDate = emQ.event_date; console.log('[quote-pdf] event date from the model\'s reading of the conversation: ' + JSON.stringify(eventDate)); }
+                  else if (eventDate) console.log('[quote-pdf] event date read from the email: ' + JSON.stringify(eventDate));
                   else { const tD = threadEventDate(sessionKey); if (tD) { eventDate = tD.date; console.log('[quote-pdf] event date from the email thread (' + tD.emailsBack + ' email(s) back): ' + JSON.stringify(eventDate)); } }
                   const lt = listText;
                   quotePdf(st, itL, client.trim(), eventDate, cL.inexact.length).then(url => {
@@ -8591,6 +8604,19 @@ app.post('/chat', async (req, res) => {
           if (reqF.client) state.savedClientName = reqF.client;
           if (reqF.date) { state.savedEventDate = reqF.date; state.eventDateNone = false; }
           console.log('[proposal] from the request: ' + JSON.stringify(reqF));
+        }
+        // The model's reading of the EARLIER messages (state.eventMemo, fact reader) before any pattern: Dec 15, DC's ezCater
+        // forward said "*Date:* 12/16" and named "Google/Alphabet Inc." — the model read both on the first email, the
+        // patterns missed the date and guessed "Last Minute" from the subject, and Rachel asked "What is the event date?".
+        {
+          const emP = state.eventMemo || {}, tpP = state.threadPrefill || {};
+          if (emP.client && (!state.savedClientName || (state.savedClientName === tpP.client && state.savedClientName !== emP.client))) {
+            console.log('[proposal] client from the model\'s reading of the conversation: ' + JSON.stringify(emP.client) + (state.savedClientName ? ' (the code guessed ' + JSON.stringify(state.savedClientName) + ' — the model decides)' : ''));
+            state.savedClientName = tpP.modelClient = emP.client;
+          }
+          if (emP.event_date && !state.savedEventDate && !state.eventDateNone) {
+            state.savedEventDate = emP.event_date; console.log('[proposal] event date from the model\'s reading of the conversation: ' + JSON.stringify(emP.event_date));
+          }
         }
         if (!state.savedClientName) {   // an explicit "Client:" line beats a guess from the subject
           const labC = require('./email-subject.js').clientLabeledIn(message) || require('./email-subject.js').clientLabeledIn(state.originalRequest || '');

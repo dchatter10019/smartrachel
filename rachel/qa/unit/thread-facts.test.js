@@ -70,5 +70,15 @@ ok('nothing known -> no note', TF.note(TF.gather([], {})) === '');
 const fr = EB.customerEmails([{ from: DC, current: true, body: 'Send me the proposal again.\n\n---------- Forwarded message ---------\nFrom: Rachel AI <rachelai@getbevvi.com>\nDate: Sat, Nov 14, 2026 at 4:44 AM\n\nClient: Somebody Else\nEvent date: November 14, 2026\n' }]);
 const fRachel = TF.gather(fr, { subject: 'Fwd: New Beverage Order' });
 ok('Rachel\'s forwarded reply gives no client / date', !fRachel.client && !fRachel.eventDate);
+// Dec 15, DC's ezCater forward: the subject guess "Last Minute" must not beat the client the model read ("Alphabet Inc").
+const ezEmails = [{ text: 'Can you take care of this request?\n*Request:* Beer and wine\n*Date:* 12/16\n*Headcount:* 20', current: true }];
+const ezSubj = 'Fwd: Last Minute Request-Alphabet Inc-Concierge Request';
+const fEz = TF.gather(ezEmails, { subject: ezSubj, senderEmail: 'dipanjan@getbevvi.com', modelClient: 'Alphabet Inc' });
+ok('the model\'s client beats the subject guess', fEz.client && fEz.client.value === 'Alphabet Inc' && /model/.test(fEz.client.from));
+ok('the note shows the model\'s client', /Client \(the model's reading\): Alphabet Inc/.test(TF.note(fEz)));
+const fEzL = TF.gather([{ text: 'Client: Acme Corp\nDate: 12/16', current: true }], { subject: ezSubj, modelClient: 'Alphabet Inc' });
+ok('a "Client:" line in the thread still wins', fEzL.client && fEzL.client.value === 'Acme Corp');
+const fEzN = TF.gather(ezEmails, { subject: ezSubj });
+ok('no model reading -> the subject fallback as before', fEzN.client && fEzN.client.from === 'the subject');
 if (failed) { console.log(failed + ' failed'); process.exit(1); }
 console.log('all passed');

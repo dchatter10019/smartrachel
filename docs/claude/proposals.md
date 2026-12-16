@@ -86,3 +86,17 @@ Margherita", 36x Santa Margherita with 4 in stock, the fee turn ignoring "36 bot
   rejected readings now log the reading itself.
 - prompt: a case of wine / spirits = 12 x 750 mL, never ask "6 or 12?".
 Scenario 262 (email-proposal-pick-and-fee). Smoke 02 moved from Kim Crawford (one 750 mL left at 10019) to La Crema.
+
+## Proposal client / date: the model's reading of the conversation first (Dec 15)
+DC's forward of ezCater's "Last Minute Request-Alphabet Inc-Concierge Request" (*Date:* 12/16, "Google/Alphabet Inc."): "create
+the proposal." got "What is the event date?" and the PDF was billed to "Last Minute". The fact reader had read client "Alphabet Inc"
+and event_date "December 16, 2026" on the first email, but that reading only fed eventMemo; the proposal step used the model's
+reading of THAT message only, then patterns — thread-facts pre-filled the subject guess (clientFromSubject: "<X> request" ->
+"Last Minute") and findEventDateIn missed "*Date:* 12/16". Now: basket-event.remember keeps eventMemo.client; the event-memo
+callback (server.js) replaces a client the CODE guessed (threadPrefill.client / an earlier model reading — never a value the
+conversation set) with the model's; thread-facts.gather(ctx.modelClient) shows the model's client instead of the subject guess
+(a "Client:" line still wins); the proposal step and [quote-pdf] take eventMemo.client / eventMemo.event_date before any pattern
+(quote-pdf: the memo date only when the message's own pattern finds none). Logs: "[event-memo] client: the model read ...",
+"[proposal] event date from the model's reading of the conversation". Scenario 261.
+Seen while testing (pre-existing, not fixed): an email-context session with no thread_history (qa/run.py) drops "budget $15 a
+person" given as a reply ("what's the budget?" again); the email agent always sends thread_history, so live email is unaffected.
