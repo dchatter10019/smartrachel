@@ -3105,6 +3105,10 @@ app.post('/chat', async (req, res) => {
             stated, printedStore: covP && covP.establishmentId, statedStore: covS && covS.establishmentId });
           // Totals the reply states must be the PDF's (checked after any regeneration below, on the final PDF).
           const totalsFix = (piT) => {
+            // several proposals in one reply (proposal-sets.js: each total is its own PDF's, computed in code): one PDF's totals
+            // are never written over every "Product total" line (Dec 16: proposal 2's $150.41 was "corrected" to proposal 1's $660.73)
+            const pdfsG = new Set((payload.text.match(new RegExp(PG.PDF_RE.source, 'g')) || []));
+            if (pdfsG.size > 1) { console.log('[proposal-guard] ' + pdfsG.size + ' proposal PDFs in the reply — totals not rewritten from the first'); return []; }
             const ft = PG.fixTotals(payload.text, piT && piT.totals);
             if (!ft.changed.length) return [];
             payload.text = ft.text; if (typeof payload.response === 'string') payload.response = PG.fixTotals(payload.response, piT.totals).text;
@@ -4561,14 +4565,15 @@ app.post('/chat', async (req, res) => {
           channel: format || 'plain', taxExempt: !!state.taxExempt, fees: feeArgs(state.proposalOpts),
           notes: state.address && !state.proposalHideAddress ? 'Delivery: ' + state.address + '.' : '' };
         console.log('[proposal-sets] the model read ' + jobPS.sets.length + ' new proposal(s)' + (jobPS.keep_current ? ' + the current basket' : '') + ': '
-          + jobPS.sets.map(st => st.map(it => (it.qty || 'default ' + optsPS.defaultQty) + 'x ' + it.name).join(' + ')).join(' | '));
+          + jobPS.sets.map(st => st.map(it => (it.qty || 'default ' + (st.length === 1 ? optsPS.defaultQty : 1)) + 'x ' + it.name).join(' + ')).join(' | '));
         const propsPS = [], missedPS = [];
         if (jobPS.keep_current && curPS.length) propsPS.push({ items: curPS, kept: true });
         for (const st of jobPS.sets) {
           const bPS = await PSX.build(st, optsPS);
           if (bPS.error) { missedPS.push(st.map(it => it.name).join(' + ')); console.log('[proposal-sets] NOT built (' + bPS.error + '): ' + JSON.stringify(st.map(it => it.name))); continue; }
           if (bPS.unavailable) console.log('[proposal-sets] built without: ' + bPS.unavailable);
-          propsPS.push({ items: bPS.lines, note: bPS.unavailable ? 'Not available at this store: ' + bPS.unavailable : '' });
+          if (bPS.stock) console.log('[proposal-sets] ' + bPS.stock);
+          propsPS.push({ items: bPS.lines, note: [bPS.unavailable ? 'Not available at this store: ' + bPS.unavailable : '', bPS.stock || ''].filter(Boolean).join('\n') });
         }
         if (propsPS.length < 2) {
           console.log('[proposal-sets] only ' + propsPS.length + ' proposal(s) could be built — told the customer');
@@ -4584,12 +4589,38 @@ app.post('/chat', async (req, res) => {
         state.proposalSets = propsPS.map(pr => ({ items: pr.items, total: pr.total, url: pr.url, at: Date.now() }));
         state.proposalChosen = 0; state.proposalChoiceAsk = false;
         state.lastProposalUrl = propsPS[propsPS.length - 1].url; state.savedClientName = clientPS; if (datePS) state.savedEventDate = datePS;
-        if (!curPS.length) state.lastLineItems = JSON.stringify(propsPS[0].items);   // the cart: the kept basket, else proposal 1
+        // the cart: the kept basket, else proposal 1 (Dec 16: an older basket stayed the cart when no proposal kept it — the cart was
+        // none of the proposals, so the next turn dropped them and "Proposal 2 should have 36 ..." edited the old basket)
+        if (!propsPS[0].kept) state.lastLineItems = JSON.stringify(propsPS[0].items);
+        state.proposalEditing = 0;
         saveFlowState(); events.action('generated_proposal');
         console.log('[proposal-sets] ' + propsPS.length + ' proposals made for ' + JSON.stringify(clientPS) + ': ' + propsPS.map(pr => pr.url).join(' , '));
         let tPS = PSX.replyText(propsPS, { client: clientPS, date: datePS, format });
         if (missedPS.length) tPS += '\n\nNot made (the store doesn\'t carry it right now): ' + missedPS.join('; ');
         return res.json({ text: tPS, response: tPS });
+      }
+      // CHANGING ONE OF THE PROPOSALS SENT (Dec 16, DC: "Proposal 2 should have 36 bottles of Santa Margherita ... not 4" was applied
+      // to the cart — proposal 1 / an older basket — and replaced its Mionetto with 36 Chambord). The model reads which listed
+      // proposal the message changes (proposal_edit, rule 11); that proposal becomes the cart, the edit readers below change it, and
+      // when the reply goes out the proposal's entry takes the changed lines and the regenerated PDF.
+      if ((state.proposalSets || []).length >= 2 && trPS && trPS.proposal_edit && !state.orderStep && !jobPS) {
+        const nE = trPS.proposal_edit, pE = state.proposalSets[nE - 1], urlBefore = pE.url;
+        state.lastLineItems = JSON.stringify(pE.items); state.lastProposalUrl = pE.url; state.proposalChosen = nE; state.proposalEditing = nE; state.proposalChoiceAsk = false; saveFlowState();
+        console.log('[proposal-sets] the model read a change to proposal ' + nE + ' — it is the cart for this change (' + pE.items.length + ' line(s))');
+        const _jPE = res.json.bind(res);
+        res.json = (payload) => {
+          try {
+            const stE = flowState[sessionKey] || {}; let cE = []; try { cE = JSON.parse(stE.lastLineItems || '[]') || []; } catch (e) {}
+            const ent = stE.proposalSets && stE.proposalSets[nE - 1];
+            if (ent && cE.length && stE.proposalEditing === nE) {
+              ent.items = cE; ent.total = PSX.total(cE); ent.at = Date.now();
+              if (stE.lastProposalUrl && stE.lastProposalUrl !== urlBefore) ent.url = stE.lastProposalUrl;
+              saveFlowState();
+              console.log('[proposal-sets] proposal ' + nE + ' now: ' + cE.map(li => qtyPS(li) + 'x ' + String(li.name || li.label || '')).join(' + ') + (ent.url !== urlBefore ? ' | ' + ent.url : ' | PDF not regenerated'));
+            }
+          } catch (e) { console.log('[proposal-sets] proposal ' + nE + ' not updated: ' + e.message); }
+          return _jPE(payload);
+        };
       }
       // Choosing one of the proposals sent — only while the cart is still one of them (an edited cart = the customer moved on).
       const setsPS = state.proposalSets || [];

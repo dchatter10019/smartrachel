@@ -26,12 +26,19 @@ async function callSA(saUrl, name, args) {
 
 // One proposal's products. A count of 0 (none stated) takes opts.defaultQty (the kept basket's count when it has one line).
 async function build(set, opts) {
-  const named = set.map(it => ({ name: it.name, category: it.category || 'wine', qty: it.qty > 0 ? it.qty : (opts.defaultQty || 1), qty_from_customer: true }));
+  // The kept basket's count is the default only for a one-product alternative to it ("a second proposal with La Marca"); in a
+  // list of several a product with no count is one bottle (Dec 16: "Chambord 700 mL + 36 bottles of Mionetto" quoted 36 Chambord).
+  const dq = set.length === 1 ? (opts.defaultQty || 1) : 1;
+  const named = set.map(it => ({ name: it.name, category: it.category || 'wine', qty: it.qty > 0 ? it.qty : dq, qty_from_customer: true }));
   let r;
-  try { r = await callSA(opts.saUrl, 'custom_list', { zip: opts.zip, guests: 1, named_products: named }); } catch (e) { return { lines: [], unavailable: '', error: e.message }; }
+  // keep_named_qty: a proposal is a quote for the counts the customer named — a named product short of stock keeps its count
+  // and the reply says what the store shows (Dec 16, DC: "Proposal 2 should have 36 bottles of Santa Margherita ... not 4" —
+  // the stock check had cut it to the 4 in stock without a word).
+  try { r = await callSA(opts.saUrl, 'custom_list', { zip: opts.zip, guests: 1, named_products: named, keep_named_qty: true }); } catch (e) { return { lines: [], unavailable: '', error: e.message }; }
   if (!r || !r.success) return { lines: [], unavailable: '', error: (r && r.error) || 'no result' };
   let lines = []; try { lines = JSON.parse(r.line_items || '[]'); } catch (e) {}
-  return { lines, unavailable: String(r.unavailable || '').trim(), error: lines.length ? '' : 'nothing found' };
+  let short = []; try { short = JSON.parse(r.stock_short || '[]') || []; } catch (e) {}
+  return { lines, unavailable: String(r.unavailable || '').trim(), stock: stockNote(short), error: lines.length ? '' : 'nothing found' };
 }
 
 async function pdf(lines, opts) {
@@ -40,6 +47,12 @@ async function pdf(lines, opts) {
     tax_exempt: !!opts.taxExempt, notes: opts.notes || '' }, opts.fees || {}));
   if (!r || !r.success || !r.download_url) throw new Error((r && r.error) || 'no result');
   return r.download_url;
+}
+
+// "Stock: the store shows 4 of Santa Margherita ... (36 quoted)" — said for every named product short of stock.
+function stockNote(short) {
+  const k = (short || []).filter(x => x && x.name && Number(x.asked) > Number(x.available));
+  return k.length ? 'Stock: the store shows ' + k.map(x => (Number(x.available) || 0) + ' of ' + x.name + ' (' + x.asked + ' quoted)').join('; ') + ' — I\'ll confirm availability before placing.' : '';
 }
 
 function link(url, format) { return format === 'slack' ? '<' + url + '|Download proposal>' : 'Download proposal: ' + url; }
@@ -57,4 +70,4 @@ function choiceAsk(props) {
     + '\n\nReply with its number or name.';
 }
 
-module.exports = { build, pdf, replyText, choiceAsk, total, callSA };
+module.exports = { build, pdf, replyText, choiceAsk, total, callSA, stockNote };

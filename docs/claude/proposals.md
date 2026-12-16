@@ -120,3 +120,13 @@ Now (rachel/proposal-sets.js; server.js block "SEVERAL PROPOSALS", before the ne
 - Connector: rachel_chat gets it through /chat; Voiceflow's direct proposal tool is unchanged (one PDF per call).
 Scenarios 263 (one after the other + choice at checkout), 264 (one message), 265 (Slack format, client in the message);
 qa/unit/proposal-sets.test.js.
+Dec 16 later (DC's Liquid Lab thread, "its still not working properly"): "two proposals: Chambord 700 mL + 36 Mionetto | Chambord +
+36 Santa Margherita" printed proposal 2 with 4 Santa Margherita (stock.js cut the named count to stock, no word said) and proposal
+1's product total (the proposal guard rewrote every "Product total" from the FIRST PDF); then "Proposal 2 should have 36 bottles
+of Santa Margherita ... not 4" edited an OLDER basket (the cart was set to proposal 1 only when it was empty) and printed 36 Chambord.
+Now: proposals build with keep_named_qty (the named count is quoted; the reply says "Stock: the store shows 4 of X (36 quoted)");
+in a set of several products a product with no count is 1 (the kept basket's count is the default only for a one-product
+alternative); the cart is always proposal 1 unless a basket is kept; the guard leaves totals alone when the reply carries several
+PDFs; the turn reader reads proposal_edit (which listed proposal the message CHANGES) -> that proposal becomes the cart, the edit
+readers change it, and state.proposalSets[n] takes the new lines + regenerated PDF ("[proposal-sets] proposal N now: ...").
+Scenario 266.

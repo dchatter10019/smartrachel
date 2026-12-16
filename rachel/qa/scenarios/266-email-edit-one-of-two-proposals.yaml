@@ -1,0 +1,29 @@
+name: email-edit-one-of-two-proposals
+# Dec 16, DC's Liquid Lab thread: two proposals (Chambord + 36 Mionetto | Chambord + 36 Santa Margherita) printed proposal 2
+# with 4 Santa Margherita (cut to stock without a word) and proposal 1's total; then "Proposal 2 should have 36 bottles of Santa
+# Margherita ... not 4" edited the OLD basket (an earlier Mionetto quote — never replaced by proposal 1) and printed 36 Chambord.
+# Now: the named count is quoted with a stock note, the cart is proposal 1, and a change to "proposal 2" changes proposal 2.
+fresh: true
+tags: [email, proposal]
+format: plain
+context: {email_subject: "Fwd: Quote Saturday 12/19", user_name: "QA Tester"}
+turns:
+  - send: "reset"
+  - send: "can you process this request. I am over 21.\n\n---------- Forwarded message ---------\nFrom: Parker Boase <Parker@liquidlabnyc.com>\nSubject: Quote Saturday 12/19\n\nHeyo!\n\nI have another memorial reception at Frank E. Campbell this Saturday,\nDecember 19, and was hoping to get a quote for the following:\n\n*Order:*\n\n- 3 cases of Prosecco (something nice but cost-effective as budget is kind\nof tight. Open to your recommendations!)\n\n*Delivery – Saturday, December 19*\n\n   - *Location:* Frank E. Campbell Funeral Home\n   - *Address:* 1076 Madison Avenue, New York, NY\n   - *Delivery Window:* 12:00–1:00 PM\n   - *POC:* Simón Safos | 347-399-5501\n\nThanks so much!!\n\nParker Boase\nCo-Founder: Liquid Lab NYC"
+    expect:
+      contains: ["Prosecco"]
+  - send: "can you send me a proposal for 36 bottles of Mionetto Prosecco — 750 mL"
+    expect:
+      contains: ["36x Mionetto", "Download proposal"]
+  - send: "Create two proposals Chambord Black Raspberry Liqueur — 700 mL + 36 bottles of Mionetto Prosecco - 750 ML\n\nChambord Black Raspberry Liqueur — 700 mL + 36 bottles of Santa Margherita Prosecco Superiore DOCG Brut - 750 ML\n\nno delivery charges in both proposals and company is Liquid Labs NYC"
+    expect:
+      contains: ["Proposal 1", "Proposal 2", "36x Mionetto", "36x Santa Margherita"]
+      log_contains: ["[proposal-sets] 2 proposals made"]
+  - send: "Proposal 2 should have 24 bottles of Santa Margherita Prosecco Superiore DOCG Brut - 750 ML, not 36"
+    expect:
+      contains: ["Santa Margherita"]
+      not_contains: ["36x Chambord", "Mionetto"]
+      log_contains: ["[proposal-sets] the model read a change to proposal 2", "[proposal-sets] proposal 2 now: 1x Chambord Black Raspberry Liqueur - 700 ML + 24x Santa Margherita"]
+  - send: "go with proposal 1"
+    expect:
+      contains: ["proposal 1 is in your cart", "Mionetto"]

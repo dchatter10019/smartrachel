@@ -22,5 +22,15 @@ ok('check: proposal_choice in range', TR.check({ intents: ['place_order'], propo
 ok('check: proposal_choice out of range = 0', TR.check({ intents: ['place_order'], proposal_choice: 3 }, 'the third', { basket: b, shown: [], proposals: [{}, {}] }).proposal_choice === 0);
 ok('prompt lists the proposals sent', TR.prompt('x', { proposals: [{ items: [MIO], total: 613.44 }, { items: [LM], total: 752.04 }] }).includes('#2: 36x La Marca Prosecco - 750 ML — $752.04'));
 
+// Dec 16 (DC's Liquid Lab thread): a change to one listed proposal + the short-stock note
+const two = { basket: b, shown: [], proposals: [{}, {}] };
+const m2 = 'Proposal 2 should have 36 bottles of Santa Margherita Prosecco Superiore DOCG Brut - 750 ML — $25.78 ea not 4';
+const c2 = TR.check({ intents: ['edit_basket', 'proposal'], proposal_edit: 2, proposal_sets: [{ items: [{ name: 'Chambord', qty: 1 }, { name: 'Santa Margherita', qty: 36 }] }] }, m2, two);
+ok('check: proposal_edit in range, never also new proposals or a choice', c2.proposal_edit === 2 && !c2.proposal_sets && c2.proposal_choice === 0);
+ok('check: proposal_edit out of range = 0', TR.check({ intents: ['edit_basket'], proposal_edit: 3 }, m2, two).proposal_edit === 0);
+ok('check: proposal_edit with no proposals sent = 0', TR.check({ intents: ['edit_basket'], proposal_edit: 2 }, m2, { basket: b, shown: [] }).proposal_edit === 0);
+ok('stock note: what the store shows, the count quoted', PS.stockNote([{ name: 'Santa Margherita Prosecco Superiore DOCG Brut - 750 ML', asked: 36, available: 4, kept: true }]).includes('4 of Santa Margherita Prosecco Superiore DOCG Brut - 750 ML (36 quoted)'));
+ok('stock note: none when nothing is short', PS.stockNote([]) === '');
+
 console.log(failed ? failed + ' FAILED' : 'all passed');
 process.exit(failed ? 1 : 0);
