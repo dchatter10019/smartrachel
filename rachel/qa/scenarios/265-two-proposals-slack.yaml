@@ -1,0 +1,13 @@
+name: two-proposals-slack
+# Dec 16 (rule 8): several proposals on a non-email channel — Slack format, client named in the message (proposal-sets.js).
+fresh: true
+tags: [proposal]
+format: slack
+turns:
+  - send: "reset"
+  - send: "yes"
+  - send: "425 W 53rd St, New York, NY 10019"
+  - send: "Please make two separate proposals for Acme Corp: one with 12 bottles of La Crema Sonoma Coast Chardonnay 750 mL and one with 12 bottles of Kim Crawford Illuminate Sauvignon Blanc 750 mL."
+    expect:
+      contains: ["Proposal 1", "Proposal 2", "La Crema", "Kim Crawford", "Acme", "|Download proposal>"]
+      log_contains: ["[proposal-sets] 2 proposals made"]

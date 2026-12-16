@@ -1,0 +1,20 @@
+name: email-two-proposals-one-message
+# Dec 16, DC: two separate proposals asked in ONE message. Before: only the first PDF was made, the second product dropped
+# without a word. Now both are built and linked; "go with proposal 2" puts proposal 2 in the cart (proposal-sets.js).
+fresh: true
+tags: [email, proposal]
+format: plain
+context: {email_subject: "Fwd: Quote Saturday 12/19", user_name: "QA Tester"}
+turns:
+  - send: "reset"
+  - send: "can you process this request. I am over 21.\n\n---------- Forwarded message ---------\nFrom: Parker Boase <Parker@liquidlabnyc.com>\nSubject: Quote Saturday 12/19\n\nHeyo!\n\nI have another memorial reception at Frank E. Campbell this Saturday,\nDecember 19, and was hoping to get a quote for the following:\n\n*Order:*\n\n- 3 cases of Prosecco (something nice but cost-effective as budget is kind\nof tight. Open to your recommendations!)\n\n*Delivery – Saturday, December 19*\n\n   - *Location:* Frank E. Campbell Funeral Home\n   - *Address:* 1076 Madison Avenue, New York, NY\n   - *Delivery Window:* 12:00–1:00 PM\n   - *POC:* Simón Safos | 347-399-5501\n\nThanks so much!!\n\nParker Boase\nCo-Founder: Liquid Lab NYC"
+    expect:
+      contains: ["Prosecco"]
+  - send: "Please send me two separate proposals: one with 36 bottles of Mionetto Prosecco 750 mL and one with 36 bottles of La Marca Prosecco 750 mL."
+    expect:
+      contains: ["Proposal 1", "Proposal 2", "Mionetto", "La Marca", "Liquid Lab"]
+      log_contains: ["[proposal-sets] 2 proposals made"]
+  - send: "go with proposal 2"
+    expect:
+      contains: ["proposal 2 is in your cart", "La Marca"]
+      not_contains: ["Mionetto"]

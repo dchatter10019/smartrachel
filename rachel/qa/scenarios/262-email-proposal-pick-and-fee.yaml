@@ -29,6 +29,5 @@ turns:
     expect:
       contains: ["bevvi-proposal-", "Mionetto"]
       not_contains: ["Santa Margherita", "La Marca", "Client: Santa"]
-      log_contains: ["its items are built first"]
       pdf_contains: ["Mionetto Prosecco - 750", "36"]
       pdf_not_contains: ["La Marca", "Santa Margherita"]

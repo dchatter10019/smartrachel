@@ -100,3 +100,23 @@ conversation set) with the model's; thread-facts.gather(ctx.modelClient) shows t
 "[proposal] event date from the model's reading of the conversation". Scenario 261.
 Seen while testing (pre-existing, not fixed): an email-context session with no thread_history (qa/run.py) drops "budget $15 a
 person" given as a reply ("what's the budget?" again); the email agent always sends thread_history, so live email is unaffected.
+
+## Several proposals in one conversation (Dec 16)
+DC: "if a customer asks me to provide proposals like the email thread where I asked for two proposals but for different
+products, will it support it" — it did not: "a second, separate proposal with La Marca ... keep the Mionetto one" was read as a
+NEW ORDER (cart cleared, "should it go to ... again?"), and "two separate proposals: one with A and one with B" made only A's PDF.
+Now (rachel/proposal-sets.js; server.js block "SEVERAL PROPOSALS", before the new-order block, every channel's /chat):
+- The turn reader reads proposal_sets ([{items:[{name, qty, category}]}], qty in bottles, a case of wine = 12) + keep_current
+  (the basket stays as one of them). Checked: products named in the message, 2-5 proposals in all; a failing list is dropped
+  alone ("[proposal-sets] ... NOT used: <reason>").
+- Each new proposal is built by the list builder (custom_list, NO email: the customer's saved basket is untouched; count 0 =
+  the kept basket's count when it has one line), one PDF each with the session's fees / tax / address note. Client: named in
+  the message > savedClientName > eventMemo.client; none -> "What is the client or company name for the proposals?" and the
+  request is held (state.proposalSetsPending, 2h). A product the store doesn't carry is named in the reply ("Not made").
+- state.proposalSets = [{items, total, url, at}]; the cart is the kept basket, else proposal 1. The reader sees them
+  ("Proposals sent") and reads proposal_choice: "place the order" with none chosen -> "Which proposal should I place?"; "the La
+  Marca one" / "go with proposal 2" loads it into the cart (and goes on to checkout when the customer was placing the order).
+  Once the cart is none of the proposals (edited), the choice is no longer asked.
+- Connector: rachel_chat gets it through /chat; Voiceflow's direct proposal tool is unchanged (one PDF per call).
+Scenarios 263 (one after the other + choice at checkout), 264 (one message), 265 (Slack format, client in the message);
+qa/unit/proposal-sets.test.js.

@@ -9,7 +9,8 @@ turns:
   - send: reset
   - send: "yes"
   - send: "425 W 53rd St, New York, NY 10019"
-  - send: "need a kim crawford"
+  # Dec 16: one 750 mL Kim Crawford left at 10019 (no pick list) — La Crema still lists several
+  - send: "need a la crema"
   - send: "1"
   - send: "2"
   - send: "ok lets go with this and order"
@@ -25,9 +26,9 @@ turns:
     expect: {matches: "placed|confirmed|submitted", log_contains: ["basket cleared"]}
   - send: "can you add 2 more bottles to that order?"
     expect:
-      contains: ["Kim Crawford", "replaces order #", "Order Summary", "Shall I go ahead"]
+      contains: ["La Crema", "replaces order #", "Order Summary", "Shall I go ahead"]
       not_contains: ["support team has been made aware", "should I reopen", "direct-checkout"]
-      matches: "(?i)Kim Crawford [^\\n]*- 750 ML x4 — \\$\\d+\\.\\d\\d ea = \\$\\d+\\.\\d\\d"   # 4 = 2 ordered + 2 added; product/price by shape (Nov 13: the catalog now returns Sauvignon Blanc, not the Prosecco)
+      matches: "(?i)La Crema [^\\n]*- 750 ML x4 — \\$\\d+\\.\\d\\d ea = \\$\\d+\\.\\d\\d"   # 4 = 2 ordered + 2 added; product/price by shape (Nov 13: the catalog now returns Sauvignon Blanc, not the Prosecco)
       log_contains: ["[order-change] order", "[order-change] updated summary added"]
   # Nov 11 (DC): a question while the replacement waits ("cheaper la crema Pinot") was read as "no" (pi-NO-t) and the
   # summary was re-shown every turn, a real "No" too. Now the question is answered, and "no" places nothing.

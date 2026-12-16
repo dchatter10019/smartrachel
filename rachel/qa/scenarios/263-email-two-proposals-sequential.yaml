@@ -1,0 +1,28 @@
+name: email-two-proposals-sequential
+# Dec 16, DC: a second, separate proposal for a different product, keeping the first, so the client can compare. Before:
+# read as a NEW ORDER ("I've cleared the previous cart ... should it go to ... again?"), no second PDF. Then "place the order"
+# must ask which proposal, and the choice goes to checkout with that proposal's drinks (proposal-sets.js).
+fresh: true
+tags: [email, proposal]
+format: plain
+context: {email_subject: "Fwd: Quote Saturday 12/19", user_name: "QA Tester"}
+turns:
+  - send: "reset"
+  - send: "can you process this request. I am over 21.\n\n---------- Forwarded message ---------\nFrom: Parker Boase <Parker@liquidlabnyc.com>\nSubject: Quote Saturday 12/19\n\nHeyo!\n\nI have another memorial reception at Frank E. Campbell this Saturday,\nDecember 19, and was hoping to get a quote for the following:\n\n*Order:*\n\n- 3 cases of Prosecco (something nice but cost-effective as budget is kind\nof tight. Open to your recommendations!)\n\n*Delivery – Saturday, December 19*\n\n   - *Location:* Frank E. Campbell Funeral Home\n   - *Address:* 1076 Madison Avenue, New York, NY\n   - *Delivery Window:* 12:00–1:00 PM\n   - *POC:* Simón Safos | 347-399-5501\n\nThanks so much!!\n\nParker Boase\nCo-Founder: Liquid Lab NYC"
+    expect:
+      contains: ["Prosecco"]
+  - send: "can you create a proposal for 36 bottles of Mionetto Prosecco — 750 mL?"
+    expect:
+      contains: ["bevvi-proposal-", "Mionetto"]
+  - send: "Now create a second, separate proposal with 36 bottles of La Marca Prosecco 750 mL instead, so the client can compare. Keep the Mionetto one too."
+    expect:
+      contains: ["Proposal 1", "Proposal 2", "Mionetto", "La Marca", "bevvi-proposal-"]
+      not_contains: ["cleared", "new order", "should it go to"]
+      log_contains: ["[proposal-sets] 2 proposals made"]
+  - send: "place the order"
+    expect:
+      contains: ["Which proposal"]
+  - send: "the La Marca one"
+    expect:
+      not_contains: ["Which proposal"]
+      log_contains: ["[proposal-sets] the model read proposal 2 chosen"]

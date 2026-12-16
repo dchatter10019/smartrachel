@@ -1805,7 +1805,7 @@ async function readTurn(sessionKey, message) {
       let b0 = []; try { b0 = JSON.parse(st.lastLineItems || '[]') || []; } catch (e) {}
       let sh0 = []; try { if (st.lastShownAt && Date.now() - st.lastShownAt < 6 * 3600000) sh0 = JSON.parse(st.lastShownProducts || '[]') || []; } catch (e) {}
       const lr0 = String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || '');
-      const ctx = { step: events.stateLabel(st), lastReply: lr0, basket: b0, shown: TR.orderByReply(require('./edit-reader.js').shownFor(sh0, lr0, st.pendingAddOffer || null), lr0), qa: !!st.qa, placed: placedForReader(st), saved: (t && t.ctx && t.ctx.saved) || [], kept: (st.keptProposal && st.keptProposal.client) || '' };
+      const ctx = { step: events.stateLabel(st), lastReply: lr0, basket: b0, shown: TR.orderByReply(require('./edit-reader.js').shownFor(sh0, lr0, st.pendingAddOffer || null), lr0), qa: !!st.qa, placed: placedForReader(st), proposals: st.proposalSets || [], saved: (t && t.ctx && t.ctx.saved) || [], kept: (st.keptProposal && st.keptProposal.client) || '' };
       TURN_READING.set(String(sessionKey), { msg: message, ctx, p: TR.read(message, ctx) });
     } catch (e) { console.log('[turn-reader] replayed message not read: ' + e.message); return null; }
   }
@@ -3048,7 +3048,7 @@ app.post('/chat', async (req, res) => {
         let b0 = []; try { b0 = JSON.parse(evSt0.lastLineItems || '[]') || []; } catch (e) {}
         let sh0 = []; try { if (evSt0.lastShownAt && Date.now() - evSt0.lastShownAt < 6 * 3600000) sh0 = JSON.parse(evSt0.lastShownProducts || '[]') || []; } catch (e) {}
         const lr0 = String((lastRepliesBySession[sessionKey] || []).slice(-1)[0] || '');
-        const trCtx = { step: evIn, lastReply: lr0, basket: b0, shown: TR.orderByReply(require('./edit-reader.js').shownFor(sh0, lr0, evSt0.pendingAddOffer || null), lr0), qa: !!isQA, placed: placedForReader(evSt0), saved: savedNamesForReader(email || ('session:' + sessionKey)), kept: (evSt0.keptProposal && evSt0.keptProposal.client) || '' };
+        const trCtx = { step: evIn, lastReply: lr0, basket: b0, shown: TR.orderByReply(require('./edit-reader.js').shownFor(sh0, lr0, evSt0.pendingAddOffer || null), lr0), qa: !!isQA, placed: placedForReader(evSt0), proposals: evSt0.proposalSets || [], saved: savedNamesForReader(email || ('session:' + sessionKey)), kept: (evSt0.keptProposal && evSt0.keptProposal.client) || '' };
         TURN_READING.set(String(sessionKey), { msg: evMsg, ctx: trCtx, p: TR.read(evMsg, trCtx) });   // started now, in parallel with the turn
         if (TR.enabled(isQA)) trShadow = (ev) => TR.shadow(evMsg, trCtx, () => {
           const stA = flowState[sessionKey]; let bA = []; try { bA = JSON.parse((stA && stA.lastLineItems) || '[]') || []; } catch (e) {}
@@ -4524,6 +4524,96 @@ app.post('/chat', async (req, res) => {
       }
       state.tipAsk = false; saveFlowState();   // second unclear reply: drop it and carry on normally
       console.log('[tip] still no tip amount after asking — handling the message normally');
+    }
+
+    // ── SEVERAL PROPOSALS (proposal-sets.js, Dec 16, DC) ─────────────────────────────
+    // "two proposals: one with A and one with B" / "a second, separate proposal with B, keep the first": the model reads it
+    // (turn reader proposal_sets, rule 11), the code builds each proposal and its PDF. Before: the second ask was a NEW ORDER
+    // (cart cleared) and a one-message ask made one PDF, the other dropped silently. With several proposals sent, "place the
+    // order" asks which one (proposal_choice), while the cart is still one of them.
+    if (state.step === 'ready' && state.zip && !isInternalMsgEarly(message)) {
+      const PSX = require('./proposal-sets.js');
+      const trPS = await readTurn(sessionKey, message);
+      if (trPS && trPS.sets_dropped) console.log('[proposal-sets] the model read several proposals — NOT used: ' + trPS.sets_dropped);
+      const qtyPS = li => Number(li && (li.qty || li.quantity)) || 1;
+      const keyPS = items => (items || []).map(li => String(li.name || li.label || '').toLowerCase() + ':' + qtyPS(li)).sort().join('|');
+      let jobPS = trPS && trPS.proposal_sets && !state.orderStep ? trPS.proposal_sets : null;
+      const heldPS = state.proposalSetsPending && Date.now() - state.proposalSetsPending.at < 2 * 3600e3 ? state.proposalSetsPending : null;
+      if (!jobPS && heldPS) {
+        const clPS = trPS ? String((trPS.facts || {}).client || (readsIntent(trPS, 'answer') ? trPS.answer : '') || '').trim() : '';
+        if (clPS) { state.savedClientName = clPS; jobPS = heldPS.job; console.log('[proposal-sets] client from the answer (the model\'s reading): ' + JSON.stringify(clPS) + ' — making the held proposals'); }
+        else { console.log('[proposal-sets] held proposals dropped — the reply ' + (trPS ? 'gave no client name (' + trPS.intents.join('+') + ')' : 'had no model reading')); }
+        state.proposalSetsPending = null; saveFlowState();
+      }
+      if (jobPS) {
+        state.proposalStep = null; state.proposalData = null;
+        const emPS = state.eventMemo || {};
+        const clientPS = String((trPS && (trPS.facts || {}).client) || '').trim() || state.savedClientName || emPS.client || '';   // a client named in this message wins
+        if (!clientPS) {
+          state.proposalSetsPending = { job: jobPS, at: Date.now() }; saveFlowState();
+          console.log('[proposal-sets] ' + (jobPS.sets.length + (jobPS.keep_current ? 1 : 0)) + ' proposals asked, no client known — asking first');
+          const qPS = 'What is the client or company name for the proposals?';
+          return res.json({ text: qPS, response: qPS });
+        }
+        const datePS = state.savedEventDate || emPS.event_date || '';
+        let curPS = []; try { curPS = JSON.parse(state.lastLineItems || '[]') || []; } catch (e) {}
+        const optsPS = { saUrl: STAGING.SA_URL, zip: state.zip, defaultQty: curPS.length === 1 ? qtyPS(curPS[0]) : 1, client: clientPS, date: datePS,
+          channel: format || 'plain', taxExempt: !!state.taxExempt, fees: feeArgs(state.proposalOpts),
+          notes: state.address && !state.proposalHideAddress ? 'Delivery: ' + state.address + '.' : '' };
+        console.log('[proposal-sets] the model read ' + jobPS.sets.length + ' new proposal(s)' + (jobPS.keep_current ? ' + the current basket' : '') + ': '
+          + jobPS.sets.map(st => st.map(it => (it.qty || 'default ' + optsPS.defaultQty) + 'x ' + it.name).join(' + ')).join(' | '));
+        const propsPS = [], missedPS = [];
+        if (jobPS.keep_current && curPS.length) propsPS.push({ items: curPS, kept: true });
+        for (const st of jobPS.sets) {
+          const bPS = await PSX.build(st, optsPS);
+          if (bPS.error) { missedPS.push(st.map(it => it.name).join(' + ')); console.log('[proposal-sets] NOT built (' + bPS.error + '): ' + JSON.stringify(st.map(it => it.name))); continue; }
+          if (bPS.unavailable) console.log('[proposal-sets] built without: ' + bPS.unavailable);
+          propsPS.push({ items: bPS.lines, note: bPS.unavailable ? 'Not available at this store: ' + bPS.unavailable : '' });
+        }
+        if (propsPS.length < 2) {
+          console.log('[proposal-sets] only ' + propsPS.length + ' proposal(s) could be built — told the customer');
+          const tF = 'I couldn\'t build ' + (missedPS.length ? missedPS.join('; ') : 'the second proposal') + ' — the store doesn\'t carry it right now. Would you like me to look for an alternative?';
+          saveFlowState(); return res.json({ text: tF, response: tF });
+        }
+        try { for (const pr of propsPS) { pr.total = PSX.total(pr.items); pr.url = await PSX.pdf(pr.items, optsPS); } }
+        catch (e) {
+          console.log('[proposal-sets] PDF FAILED: ' + e.message);
+          const tE = 'Sorry — I hit a problem making the proposal PDFs. Please try again in a moment.';
+          return res.json({ text: tE, response: tE });
+        }
+        state.proposalSets = propsPS.map(pr => ({ items: pr.items, total: pr.total, url: pr.url, at: Date.now() }));
+        state.proposalChosen = 0; state.proposalChoiceAsk = false;
+        state.lastProposalUrl = propsPS[propsPS.length - 1].url; state.savedClientName = clientPS; if (datePS) state.savedEventDate = datePS;
+        if (!curPS.length) state.lastLineItems = JSON.stringify(propsPS[0].items);   // the cart: the kept basket, else proposal 1
+        saveFlowState(); events.action('generated_proposal');
+        console.log('[proposal-sets] ' + propsPS.length + ' proposals made for ' + JSON.stringify(clientPS) + ': ' + propsPS.map(pr => pr.url).join(' , '));
+        let tPS = PSX.replyText(propsPS, { client: clientPS, date: datePS, format });
+        if (missedPS.length) tPS += '\n\nNot made (the store doesn\'t carry it right now): ' + missedPS.join('; ');
+        return res.json({ text: tPS, response: tPS });
+      }
+      // Choosing one of the proposals sent — only while the cart is still one of them (an edited cart = the customer moved on).
+      const setsPS = state.proposalSets || [];
+      if (setsPS.length >= 2 && trPS && !state.orderStep) {
+        let curC = []; try { curC = JSON.parse(state.lastLineItems || '[]') || []; } catch (e) {}
+        const stillOne = setsPS.some(pr => keyPS(pr.items) === keyPS(curC));
+        const choicePS = trPS.proposal_choice;
+        if (!stillOne && !choicePS) { console.log('[proposal-sets] the cart is none of the ' + setsPS.length + ' proposals any more — the choice is not asked'); state.proposalSets = null; saveFlowState(); }
+        else if (choicePS) {
+          const pk = setsPS[choicePS - 1], wantsOrder = readsIntent(trPS, 'place_order') || !!state.proposalChoiceAsk;
+          state.lastLineItems = JSON.stringify(pk.items); state.lastProposalUrl = pk.url; state.proposalChosen = choicePS; state.proposalChoiceAsk = false; saveFlowState();
+          console.log('[proposal-sets] the model read proposal ' + choicePS + ' chosen — in the cart (' + pk.items.length + ' line(s))' + (wantsOrder ? ', checkout goes on' : ''));
+          if (wantsOrder) { message = 'place the order'; msgLower = message; }
+          else {
+            const tC = 'Done — proposal ' + choicePS + ' is in your cart.\n\n' + basketTotalsText(state, pk.items, format) + '\n\nWould you like me to place the order?';
+            return res.json({ text: tC, response: tC });
+          }
+        } else if (readsIntent(trPS, 'place_order') && !state.proposalChosen) {
+          state.proposalChoiceAsk = true; saveFlowState();
+          console.log('[proposal-sets] checkout asked with ' + setsPS.length + ' proposals sent and none chosen — asking which');
+          const tA = PSX.choiceAsk(setsPS);
+          return res.json({ text: tA, response: tA });
+        } else if (state.proposalChoiceAsk) { state.proposalChoiceAsk = false; saveFlowState(); console.log('[proposal-sets] the reply chose no proposal (' + trPS.intents.join('+') + ') — handled normally'); }
+      }
     }
 
     // ── A NEW ORDER: confirm the delivery address first (DC, Oct 5) ─────────────────
