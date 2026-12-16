@@ -17,6 +17,12 @@ ok('check: a quote that is not in the message fails', !TR.check({ intents: ['con
 ok('check: an unknown intent alone fails', !TR.check({ intents: ['dance'] }, 'hi', ctx).ok);
 ok('check: a good reading passes', TR.check({ intents: ['pick_option'], ops: [{ op: 'replace', line: 2, product: 2 }], quote: 'santa margherita', pick_words: 'Santa Margherita' }, 'the Santa Margherita', ctx).ok);
 ok('check: a pick among several listed with no words saying which fails ("Put it in the cart" guessed #1)', !TR.check({ intents: ['pick_option'], ops: [{ op: 'add', product: 1, qty: 1 }] }, 'Put it in the cart', ctx).ok);
+{ // Dec 16 (DC, Liquid Lab email): no pick_words, but the message names the picked product in full -> the reading stands
+  const shP = [{ name: 'Cupcake Vineyards Prosecco - 750 ML' }, { name: 'Mionetto Valdobbiadene Prosecco Superiore Brut - 750 ML' }, { name: 'Mionetto Prosecco - 750 ML' }];
+  const mP = 'can you send me a proposal for\n\n36 bottles of Mionetto Prosecco — 750 mL — $17.04 ea\n\nmake the delivery charge as free';
+  ok('check: no pick_words, the message names the picked product -> passes', TR.check({ intents: ['proposal', 'edit_basket'], quote: 'send me a proposal for 36 bottles of Mionetto Prosecco', ops: [{ op: 'add', product: 3, qty: 36 }] }, mP, { basket: [], shown: shP }).ok);
+  ok('check: no pick_words, a product the message does not name in full -> fails', !TR.check({ intents: ['proposal'], ops: [{ op: 'add', product: 2, qty: 36 }] }, mP, { basket: [], shown: shP }).ok);
+}
 
 const run = (reading, msg, after, out = {}) => TR.compare(TR.check(reading, msg, ctx), ctx, Object.assign({ basketAfter: after, stateIn: 'ready', stateOut: 'ready', action: 'updated_basket' }, out));
 

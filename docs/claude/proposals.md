@@ -67,3 +67,22 @@ budget-fees.js (budget fits / builds; fees.client_name), server.js estimateFor /
 savedClientName or the order's company_name), and shopping-agent place_order (client_name / company_name: every caller incl. the
 connector). The rule beats a typed fee: service is always its rate; a tip under the cap stays. Logs: [client-fees]. Scenario 259.
 To add a client: one line in RULES.
+
+## Proposal asks that pick a product; pick lists never become the basket (Dec 16)
+DC's forward of Liquid Lab NYC's "Quote Saturday 12/19" (3 cases of Prosecco) got six wrong PDFs (1x La Marca, "Client: Santa
+Margherita", 36x Santa Margherita with 4 in stock, the fee turn ignoring "36 bottles of Mionetto"). Causes and fixes:
+- store-agent product_query saved the FIRST search hit as the gbrain basket (qty 1) whenever the basket had <= 1 line; the proposal
+  step reloads gbrain when the cart is empty -> "1x La Marca". Now a pick list (> 1 product shown) is never saved, and an existing
+  basket (1 line too) is never overwritten ([shopping-agent] basket NOT saved — a pick list ...). Same rule as server.js
+  [product-discussed]. Connector / Voiceflow: product_query no longer leaves a basket behind for a multi-result search.
+- A proposal ask that picks / adds a product (turn reader: pick_option or an add / add_new / replace op) goes to the model first
+  (adds it, then the PDF), also when Rachel was waiting on client / date: [proposal-pick-first], "[proposal] the message picks /
+  adds a product". Sets proposalBuildFirst, like the list-first path.
+- proposalBuildFirst: a fee in that message is kept and the turn goes on ("[fees] set from a build request (its items are built
+  first)"); before, the fee step remade the PDF from the OLD basket and took the turn.
+- fact reader client: never a drink / brand / producer named as the product. Order reader: a proposal / quote / PDF ask is never
+  place_order (staging: "can you send me a proposal for ..." started checkout once the turn reading was dropped).
+- turn-reader check: a pick with no pick_words passes when the picked product's full name (size stripped) is in the message;
+  rejected readings now log the reading itself.
+- prompt: a case of wine / spirits = 12 x 750 mL, never ask "6 or 12?".
+Scenario 262 (email-proposal-pick-and-fee). Smoke 02 moved from Kim Crawford (one 750 mL left at 10019) to La Crema.

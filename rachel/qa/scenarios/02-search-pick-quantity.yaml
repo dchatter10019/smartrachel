@@ -4,8 +4,9 @@ turns:
   - send: reset
   - send: "yes"
   - send: "425 W 53rd St, New York, NY 10019"
-  - send: "need a kim crawford"
-    expect: {matches: "1[.)] .*Kim Crawford.*\\$"}
+  # Dec 16: the store now has one 750 mL Kim Crawford (added directly, no pick list) — La Crema still lists several
+  - send: "need a la crema"
+    expect: {matches: "1[.)] .*La Crema.*\\$"}
   - send: "1"
     expect: {contains: ["How many"]}
   - send: "2"
@@ -14,4 +15,4 @@ turns:
     expect: {contains: ["Macallan"], not_contains: ["Would you like to add this"]}
   - send: "1"
   - send: "show my basket"
-    expect: {contains: ["Kim Crawford", "Macallan", "Estimated grand total"]}
+    expect: {contains: ["La Crema", "Macallan", "Estimated grand total"]}

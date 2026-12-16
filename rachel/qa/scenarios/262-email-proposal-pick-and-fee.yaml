@@ -1,0 +1,34 @@
+name: email-proposal-pick-and-fee
+# Dec 16, DC's forward of Liquid Lab NYC's "Quote Saturday 12/19" (3 cases of Prosecco). Every PDF was wrong:
+#  - "something higher end?" listed 3 Proseccos; the shopping agent saved the first (La Marca) as a 1-bottle basket.
+#  - "create a proposal for Mionetto Prosecco — 750 mL?" asked "client name?" and dropped the pick.
+#  - "... for Santa Margherita Prosecco ..." was read as the client; the PDF said "Client: Santa Margherita, 1x La Marca".
+#  - "a proposal for 36 bottles of Mionetto ... make the delivery charge as free": the fee step remade the PDF from the old
+#    basket (Santa Margherita) and took the turn; the list was never built.
+fresh: true
+tags: [email, proposal]
+format: plain
+context: {email_subject: "Fwd: Quote Saturday 12/19", user_name: "QA Tester"}
+turns:
+  - send: "reset"
+  - send: "can you process this request. I am over 21.\n\n---------- Forwarded message ---------\nFrom: Parker Boase <Parker@liquidlabnyc.com>\nSubject: Quote Saturday 12/19\n\nHeyo!\n\nI have another memorial reception at Frank E. Campbell this Saturday,\nDecember 19, and was hoping to get a quote for the following:\n\n*Order:*\n\n- 3 cases of Prosecco (something nice but cost-effective as budget is kind\nof tight. Open to your recommendations!)\n\n*Delivery – Saturday, December 19*\n\n   - *Location:* Frank E. Campbell Funeral Home\n   - *Address:* 1076 Madison Avenue, New York, NY\n   - *Delivery Window:* 12:00–1:00 PM\n   - *POC:* Simón Safos | 347-399-5501\n\nThanks so much!!\n\nParker Boase\nCo-Founder: Liquid Lab NYC"
+    expect:
+      contains: ["Prosecco"]
+  - send: "Do have something a bit more higher end as an alternative?"
+    expect:
+      contains: ["Prosecco"]
+      log_contains: ["basket NOT saved — a pick list"]
+  - send: "can you create a proposal for Mionetto Prosecco — 750 mL?"
+    expect:
+      # (the first email may already have built Mionetto x36; "client name?" here is the Dec 15 client-from-thread work, 261)
+      not_contains: ["La Marca Prosecco - 750", "1x La Marca"]
+  - send: "Can you create a proposal for Santa Margherita Prosecco Superiore DOCG Brut\n— 750 mL?"
+    expect:
+      not_contains: ["Client: Santa Margherita", "client or company name"]
+  - send: "can you send me a proposal for\n\n36 bottles of Mionetto Prosecco — 750 mL — $17.04 ea\n\nmake the delivery charge as free"
+    expect:
+      contains: ["bevvi-proposal-", "Mionetto"]
+      not_contains: ["Santa Margherita", "La Marca", "Client: Santa"]
+      log_contains: ["its items are built first"]
+      pdf_contains: ["Mionetto Prosecco - 750", "36"]
+      pdf_not_contains: ["La Marca", "Santa Margherita"]

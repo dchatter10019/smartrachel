@@ -796,7 +796,13 @@ async function executeTool(name, input) {
     // already a multi-item basket in progress, since overwriting a real multi-item order
     // with a single search result (e.g. a routine follow-up availability check) would
     // silently destroy the rest of the customer's order.
-    if (results.length > 0 && results[0].products && results[0].products.length > 0 && input.email) {
+    // A pick list (more than one product shown) is never saved: the customer has not chosen yet. Dec 16 (DC's Liquid Lab
+    // email): "something higher end?" listed La Marca / Mionetto Superiore / Santa Margherita, the first was saved here as a
+    // 1-bottle basket, Rachel's proposal step reloaded it, and the PDF said "1x La Marca" for a 3-case order. Rachel's own
+    // capture (server.js [product-discussed]) already skips pick lists; this save undid it through gbrain.
+    const shownCount = results.reduce((n, r) => n + ((r && r.products) || []).length, 0);
+    if (shownCount > 1 && input.email) console.log('[shopping-agent] basket NOT saved — a pick list of ' + shownCount + ' products, the customer has not chosen');
+    if (shownCount === 1 && results[0].products && results[0].products.length > 0 && input.email) {
       try {
         const { saveBasket, getPackage } = require(RACHEL_DIR + '/gbrain.js');
         let existingCount = 0;
@@ -807,8 +813,9 @@ async function executeTool(name, input) {
             existingCount = Array.isArray(existingItems) ? existingItems.length : 0;
           }
         } catch(e) {}
-        if (existingCount > 1) {
-          console.log('[shopping-agent] skipped basket overwrite — existing multi-item basket (' + existingCount + ' items) preserved for:', input.email);
+        // a one-line basket too (Dec 16: 36x Mionetto must not become 1x of whatever is searched next; server.js does the same)
+        if (existingCount > 0) {
+          console.log('[shopping-agent] skipped basket overwrite — existing basket (' + existingCount + ' item(s)) preserved for:', input.email);
         } else {
           const firstProduct = results[0].products[0];
           const basketItem = [{ name: firstProduct.name, price: firstProduct.price || firstProduct.salePrice || 0, qty: 1, size: firstProduct.size || '', category: firstProduct.category || 'wine', url: firstProduct.url || '', product_id: firstProduct.product_id || '', upc: firstProduct.upc || '', establishmentId: firstProduct.establishmentId || '' }];

@@ -1789,7 +1789,7 @@ async function turnReading(sessionKey, message) {
   const TR = require('./turn-reader.js');
   const r = await t.p.catch(() => null);
   const chk = TR.check(r, message, t.ctx);
-  if (!chk.ok) { console.log('[turn-reader] reading NOT used — ' + chk.problems.join('; ')); return null; }
+  if (!chk.ok) { console.log('[turn-reader] reading NOT used — ' + chk.problems.join('; ') + ' | read: ' + JSON.stringify({ intents: r && r.intents, quote: r && r.quote, pick_words: r && r.pick_words, ops: r && r.ops }).slice(0, 400)); return null; }
   return chk;
 }
 // readTurn (rule 11): the checked reading of the message the code is about to act on. When the turn replaced the message (a held
@@ -8230,7 +8230,21 @@ app.post('/chat', async (req, res) => {
     // and asked "How many bottles would you like on the proposal?", then "What is the client or company name?".
     const listFirst = isProposalTrigger && !emailListAsk && !state.proposalStep && !state.orderStep
       && (await modelDecides('proposal-list-first', sessionKey, message, c => readsIntent(c, 'product_list'), () => false));
-    if (isProposalTrigger && (emailListAsk || listFirst) && !state.proposalStep) { console.log('[proposal] ' + (emailListAsk ? 'email' : 'message') + ' with its own item list — ' + 'the list is built first' + ' (no step-by-step flow)'); isProposalTrigger = false; }
+    // set when this message's items are built / picked first: a fee in it is kept, it never makes the PDF from the old basket
+    let proposalBuildFirst = false;
+    if (isProposalTrigger && (emailListAsk || listFirst) && !state.proposalStep) { console.log('[proposal] ' + (emailListAsk ? 'email' : 'message') + ' with its own item list — ' + 'the list is built first' + ' (no step-by-step flow)'); isProposalTrigger = false; proposalBuildFirst = true; }
+    // A proposal ask that PICKS / ADDS a product ("can you create a proposal for Mionetto Prosecco — 750 mL?" right after
+    // Rachel listed Proseccos) goes to the model first: it adds the product, then makes the PDF from the live basket. Dec 16
+    // (DC's Liquid Lab forward, email): the in-code flow asked "client name?" with the pick dropped, the next reply's product
+    // ("Santa Margherita ...") was taken as the client, and the PDF printed a bottle the customer never chose. Also when
+    // Rachel is waiting on the client / date: a product pick there is not the answer. The edit reader's own change wins.
+    if (isProposalTrigger && !emailListAsk && !listFirst && !editReaderDone && !state.orderStep
+        && (await modelDecides('proposal-pick-first', sessionKey, message,
+          c => readsIntent(c, 'pick_option') || (c.ops || []).some(o => ['add', 'add_new', 'replace'].includes(o.op)), () => false))) {
+      console.log('[proposal] the message picks / adds a product — the model adds it first, then the PDF' + (state.proposalStep ? ' (was waiting on ' + state.proposalStep + ')' : ''));
+      isProposalTrigger = false; proposalBuildFirst = true;
+      if (state.proposalStep) { state.proposalStep = null; state.proposalData = null; saveFlowState(); }
+    }
     // A proposal ask that also changes the basket ("Change Corona Light to 1 case ... then regenerate the KPMG proposal") or
     // that accepts changes Rachel just offered ("Yes sounds good with the choices and create a proposal" after "Shall I go
     // with Kendall-Jackson ...?") goes to the model: it makes the changes, then the PDF from the live basket. The in-code
@@ -8449,8 +8463,10 @@ app.post('/chat', async (req, res) => {
     // (proposal-fee-adjustments failed nightly Nov 10-14: three "Adjust the X to:" lines read as a brief, fees kept quietly).
     const feeBriefLines = String(message).split('\n').filter(l => /^\s*(?:[-•*]\s*)?[A-Za-z][\w /&'()-]{1,30}:\s*\S/.test(l)
       && !/^\s*(?:[-•*]\s*)?(?:(?:adjust|change|set|make|update)\s+(?:the\s+)?)?(?:sales\s+)?(?:tax|tip|gratuity|service(?:\s+(?:charge|fee))?|delivery(?:\s+(?:fee|charge|cost))?)(?:\s+(?:rate|amount))?(?:\s+to)?\s*:/i.test(l)).length;
+    // proposalBuildFirst: the message's own list / pick is built first (Dec 16, DC: "a proposal for 36 bottles of Mionetto ...
+    // make the delivery charge as free" -> the fee step remade the PDF from the old Santa Margherita basket and took the turn).
     const feeInBuild = (taxCmd || feeCmd) && !addrCmd && !pfHandled && !state.proposalStep && !state.orderStep
-      && (feeBriefLines >= 3 || (clsSeen && /^(build_package|custom_list|menu_build|event|recommend)/.test(clsSeen.intent) && clsSeen.confidence >= 0.8));
+      && (proposalBuildFirst || feeBriefLines >= 3 || (clsSeen && /^(build_package|custom_list|menu_build|event|recommend)/.test(clsSeen.intent) && clsSeen.confidence >= 0.8));
     if (feeInBuild) {
       if (taxCmd) { state.taxExempt = taxCmd === 'zero'; state.proposalOpts = Object.assign({}, state.proposalOpts || {}, { tax_exempt: state.taxExempt }); }
       if (feeCmd) {
@@ -8461,7 +8477,7 @@ app.post('/chat', async (req, res) => {
       }
       state.eventParams = Object.assign({}, state.eventParams || {}, { proposalOpts: state.proposalOpts });
       saveFlowState();
-      console.log('[fees] set from a build request (' + (feeBriefLines >= 3 ? feeBriefLines + ' field lines' : 'classifier ' + clsSeen.intent) + ') — the request is built, the fee does not take the turn: ' + (feeCmd ? TAXCMD.feesText(feeCmd) : 'tax ' + taxCmd));
+      console.log('[fees] set from a build request (' + (proposalBuildFirst ? 'its items are built first' : feeBriefLines >= 3 ? feeBriefLines + ' field lines' : 'classifier ' + clsSeen.intent) + ') — the request is built, the fee does not take the turn: ' + (feeCmd ? TAXCMD.feesText(feeCmd) : 'tax ' + taxCmd));
     }
     if ((taxCmd || addrCmd || feeCmd) && !feeInBuild && !pfHandled && !state.proposalStep && (!state.orderStep || state.orderStep === 'confirm')) {
       if (taxCmd) {

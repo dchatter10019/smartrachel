@@ -178,7 +178,12 @@ function check(r, message, ctx = {}) {
   // A pick of a listed product among several must say which: the words that do are the customer's (rule 11: the model reads, the code checks).
   if ((ctx.shown || []).length > 1 && ops.some(o => (o.op === 'add' || o.op === 'replace') && o.product > 0)) {
     const pw = String(r.pick_words || '').trim();
-    if (!pw) problems.push('a pick among ' + ctx.shown.length + ' listed products with no words saying which');
+    // No pick_words, but every picked product's full name (without its size) is in the message: the customer's words say which
+    // (Dec 16, DC: "a proposal for 36 bottles of Mionetto Prosecco — 750 mL" — the reading was dropped for a missing pick_words
+    // and the fallback asked "client name?"). Mechanical check of the model's choice, not a reading of the wording.
+    const named = o => { const p = sh[o.product - 1] || {}; const n = nz(String(p.name || '').replace(/\s+-\s+[\d.,]+\s*(?:ml|l|oz|liter|litre)\b.*$/i, '')); return n.length >= 6 && nz(message).includes(n); };
+    if (!pw && ops.filter(o => (o.op === 'add' || o.op === 'replace') && o.product > 0).every(named)) { /* the message names it */ }
+    else if (!pw) problems.push('a pick among ' + ctx.shown.length + ' listed products with no words saying which');
     else if (nz(message).indexOf(nz(pw)) < 0) problems.push('pick_words not in the message');
   }
   return { ok: !problems.length, problems, intents, ops, placed_order: (ctx.placed && r.placed_order && typeof r.placed_order === 'object') ? { refers: !!r.placed_order.refers, paid: !!r.placed_order.paid, change: ['items', 'details'].includes(r.placed_order.change) ? r.placed_order.change : 'none', cancel: !!r.placed_order.cancel } : null, asks: ['search_again', 'drinks_enough', 'staff_price', 'compare_original', 'why_drinks', 'per_person_cost', 'basket', 'why_age', 'why_info', 'declines', 'order_history', 'over_stock'].reduce((a, k) => (a[k] = !!(r.asks && r.asks[k]), a), {}),
